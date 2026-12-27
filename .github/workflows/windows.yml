@@ -1,0 +1,49 @@
+# Перевірка на справжньому Windows: тести, запуск готової програми з релізу, самозаміна двигуна новішим.
+name: windows
+on:
+  push:
+    branches: [main]
+    paths: ['**.go', 'VERSION', '.github/workflows/windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet . && go test ./...
+      - name: Запуск програми з релізу
+        run: |
+          mkdir app && cd app
+          curl -sSfLO https://github.com/${{ github.repository }}/releases/latest/download/Training-Trade-Windows.zip
+          unzip -q Training-Trade-Windows.zip && ls -la
+          export TT_NOOPEN=1 TT_PORT=8799 TT_DATA="$RUNNER_TEMP/data"
+          "./Training Trade.exe" &
+          sleep 5
+          curl -fsS http://localhost:8799/api/ping
+          curl -fsS http://localhost:8799/ | grep -q "Training Trade"
+          curl -fsS -H 'X-Training-Trade: 1' -d '{"syms":["EURUSD"],"years":1}' http://localhost:8799/api/load
+          sleep 25; echo; curl -fsS http://localhost:8799/api/state | tee state.json; echo
+          grep -q '"have":{"EURUSD":' state.json
+          taskkill //F //IM "Training Trade.exe"
+      - name: Самозаміна двигуна
+        run: |
+          D="$RUNNER_TEMP/eng"; H=$(printf 'e%.0s' $(seq 40)); mkdir -p "$D/a" "$D/gh/api/commits" "$D/gh/dl/v99.1" "$D/gh/raw/$H/web"
+          go build -ldflags "-H windowsgui -X main.version=99.0" -o "$D/a/Training Trade.exe" .
+          go build -ldflags "-H windowsgui -X main.version=99.1" -o "$D/gh/dl/v99.1/training-trade-windows.exe" .
+          (cd "$D/gh/dl/v99.1" && sha256sum training-trade-windows.exe > SHA256SUMS)
+          printf $H > "$D/gh/api/commits/main"; cp web/*.* "$D/gh/raw/$H/web/"; sed -i 's/"app": "[^"]*"/"app": "99.1"/' "$D/gh/raw/$H/web/version.json"
+          (cd "$D/gh" && python -m http.server 8811 --bind 127.0.0.1 >/dev/null 2>&1) &
+          sleep 2
+          export TT_NOOPEN=1 TT_PORT=8812 TT_DATA="$D/data" TT_GITHUB=http://127.0.0.1:8811
+          "$D/a/Training Trade.exe" &
+          for i in $(seq 20); do sleep 1; curl -s http://localhost:8812/api/ping | grep 99.1 && exit 0; done
+          curl -s http://localhost:8812/api/state; cat "$D/data/log.txt"; exit 1
