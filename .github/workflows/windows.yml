@@ -24,7 +24,8 @@ jobs:
         run: |
           mkdir app && cd app
           curl -sSfLO https://github.com/${{ github.repository }}/releases/latest/download/Training-Trade-Windows.zip
-          unzip -q Training-Trade-Windows.zip && ls -la
+          powershell -Command "Expand-Archive Training-Trade-Windows.zip ."
+          ls -la
           export TT_NOOPEN=1 TT_PORT=8799 TT_DATA="$RUNNER_TEMP/data"
           "./Training Trade.exe" &
           sleep 5
