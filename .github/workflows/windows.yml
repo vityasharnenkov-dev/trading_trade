@@ -3,7 +3,7 @@ name: windows
 on:
   push:
     branches: [main]
-    paths: ['**.go', 'VERSION', '.github/workflows/windows.yml']
+    paths: ['**.go', 'VERSION', '.gitattributes', '.github/workflows/windows.yml']
   workflow_dispatch:
 permissions:
   contents: read
