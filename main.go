@@ -1,0 +1,230 @@
+// Training Trade: локальна програма. Віддає застосунок на 127.0.0.1, качає історію, відкриває вікно Chrome.
+package main
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+//go:embed web/*.html web/*.js web/*.css web/*.json web/icon.*
+var webFS embed.FS
+
+const appID = "training-trade"
+
+var version = "dev"
+
+func dataDir() string {
+	if d := os.Getenv("TT_DATA"); d != "" {
+		return d
+	}
+	d, err := os.UserConfigDir()
+	if err != nil {
+		d = "."
+	}
+	return filepath.Join(d, "TrainingTrade")
+}
+
+func openWindow(url string) {
+	if os.Getenv("TT_NOOPEN") != "" || os.Getenv("TT_QUIET") != "" {
+		return
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		if exec.Command("open", "-na", "Google Chrome", "--args", "--app="+url).Run() != nil {
+			_ = exec.Command("open", url).Run()
+		}
+	case "windows":
+		for _, app := range []string{`Google\Chrome\Application\chrome.exe`, `Microsoft\Edge\Application\msedge.exe`} {
+			for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "LocalAppData"} {
+				p := filepath.Join(os.Getenv(env), app)
+				if _, err := os.Stat(p); err == nil && exec.Command(p, "--app="+url).Start() == nil {
+					return
+				}
+			}
+		}
+		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+	default:
+		_ = exec.Command("xdg-open", url).Start()
+	}
+}
+
+func replaceOld(url string) bool {
+	if v := running(url); v == "" || v == version {
+		return false
+	}
+	me := strconv.Itoa(os.Getpid())
+	if runtime.GOOS == "windows" {
+		return exec.Command("taskkill", "/F", "/IM", "Training Trade.exe", "/FI", "PID ne "+me).Run() == nil
+	}
+	out, _ := exec.Command("pgrep", "-x", "training-trade").Output()
+	n := 0
+	for _, p := range strings.Fields(string(out)) {
+		if p != me && exec.Command("kill", p).Run() == nil {
+			n++
+		}
+	}
+	return n > 0
+}
+
+func alive(url string) bool { return running(url) != "" }
+
+// running: версія програми, що вже слухає порт, або порожньо.
+func running(url string) string {
+	c := http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	r, err := c.Get(url + "/api/ping")
+	if err != nil {
+		return ""
+	}
+	defer r.Body.Close()
+	var v struct{ App, Version string }
+	if json.NewDecoder(r.Body).Decode(&v) != nil || v.App != appID {
+		return ""
+	}
+	return v.Version
+}
+
+var localHost = regexp.MustCompile(`^(localhost|127\.0\.0\.1)(:\d+)?$`)
+
+func handler(q *Queue, seen *atomic.Int64, up *Updater) http.Handler {
+	mux := http.NewServeMux()
+	reply := func(w http.ResponseWriter, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	post := func(f http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			// власний заголовок не дає стороннім сайтам керувати програмою
+			if r.Method != "POST" || r.Header.Get("X-Training-Trade") != "1" {
+				http.Error(w, "forbidden", 403)
+				return
+			}
+			f(w, r)
+		}
+	}
+	state := func() any {
+		b, _ := json.Marshal(q.State())
+		m := map[string]any{}
+		_ = json.Unmarshal(b, &m)
+		m["update"] = up.State()
+		return m
+	}
+	mux.HandleFunc("/api/update", post(func(w http.ResponseWriter, r *http.Request) { up.Check(); reply(w, up.State()) }))
+	mux.HandleFunc("/api/healthy", post(func(w http.ResponseWriter, r *http.Request) { up.Healthy(); reply(w, true) }))
+	mux.HandleFunc("/api/ping", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]string{"app": appID, "version": version})
+	})
+	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) { reply(w, state()) })
+	mux.HandleFunc("/api/bars", func(w http.ResponseWriter, r *http.Request) {
+		s, ok := symbols[r.FormValue("sym")]
+		years, err := strconv.Atoi(r.FormValue("years"))
+		if !ok || err != nil || years < 1 || years > 20 {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Div", strconv.Itoa(s.Div))
+		q.store.WriteBars(w, s.Name, years)
+	})
+	mux.HandleFunc("/api/fx", func(w http.ResponseWriter, r *http.Request) {
+		s, ok := symbols[r.FormValue("sym")]
+		if !ok {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		reply(w, q.store.ReadFX(s))
+	})
+	mux.HandleFunc("/api/load", post(func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Syms  []string
+			Years int
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&b) != nil || b.Years < 1 || b.Years > 15 || len(b.Syms) == 0 {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		for _, s := range b.Syms {
+			if _, ok := symbols[s]; !ok {
+				http.Error(w, "unknown symbol", 400)
+				return
+			}
+		}
+		q.Add(b.Syms, b.Years)
+		reply(w, state())
+	}))
+	mux.HandleFunc("/api/stop", post(func(w http.ResponseWriter, r *http.Request) { q.Stop(); reply(w, state()) }))
+	mux.Handle("/data/", http.FileServer(http.FS(packs())))
+	mux.Handle("/", up)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !localHost.MatchString(r.Host) {
+			http.Error(w, "forbidden", 403)
+			return
+		}
+		seen.Store(time.Now().Unix())
+		w.Header().Set("Cache-Control", "no-cache")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func main() {
+	dir := dataDir()
+	runNewest(dir)
+	port := os.Getenv("TT_PORT")
+	if port == "" {
+		port = "8765"
+	}
+	url := "http://localhost:" + port
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Fatal(err)
+	}
+	if f, err := os.OpenFile(filepath.Join(dir, "log.txt"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644); err == nil && os.Getenv("TT_NOOPEN") == "" && !alive(url) {
+		log.SetOutput(f)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil && replaceOld(url) { // стара версія ще працює — поступається новій
+		for i := 0; i < 20 && err != nil; i++ {
+			time.Sleep(200 * time.Millisecond)
+			ln, err = net.Listen("tcp", "127.0.0.1:"+port)
+		}
+	}
+	if err != nil {
+		if alive(url) { // уже запущено — просто відкриваємо вікно
+			openWindow(url)
+			return
+		}
+		log.Fatal("порт зайнятий іншою програмою: ", err)
+	}
+	var seen atomic.Int64
+	seen.Store(time.Now().Unix())
+	q := NewQueue(NewStore(filepath.Join(dir, "history")))
+	go func() { // вікно закрите й нічого не качається — програма завершується сама
+		for range time.Tick(time.Minute) {
+			if q.Busy() {
+				seen.Store(time.Now().Unix())
+			} else if time.Now().Unix()-seen.Load() > 1200 {
+				os.Exit(0)
+			}
+		}
+	}()
+	fmt.Println("Training Trade:", url)
+	go openWindow(url)
+	up := NewUpdater(dir, ln)
+	go up.Loop()
+	err = http.Serve(ln, handler(q, &seen, up))
+	if up.restarting.Load() {
+		up.restart()
+	}
+	log.Fatal(err)
+}
