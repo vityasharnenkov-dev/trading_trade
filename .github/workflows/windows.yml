@@ -33,7 +33,7 @@ jobs:
           curl -fsS http://localhost:8799/api/ping
           curl -fsS http://localhost:8799/ | grep -q "Training Trade"
           [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8799/api/state)" = 401 ] || { echo "дані відкриті без входу"; exit 1; }
-          curl -fsS -H 'X-Training-Trade: 1' -d '{"Login":"тест"}' http://localhost:8799/api/request | grep -q TTR.
+          curl -fsS -H 'X-Training-Trade: 1' -d '{"Login":"tester"}' http://localhost:8799/api/request | grep -q TTR.
           taskkill //F //IM "Training Trade.exe"
       - name: Тижневий файл новин Forex Factory
         continue-on-error: true
