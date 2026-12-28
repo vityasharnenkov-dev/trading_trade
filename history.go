@@ -505,7 +505,12 @@ type Queue struct {
 	topped map[string]time.Time // коли востаннє шукали нові свічки
 	deep   map[string]bool      // чи вже добирали давні роки під час цього запуску
 	seen   map[string]uint32    // і якою тоді була остання
-	Auto   bool                 // качати все, чого ще немає, без запитань
+	// ОЧІКУЄМО ПИСЬМОВОГО ДОЗВОЛУ DUKASCOPY (waiting for Dukascopy permission).
+	// Запит надіслано 28.12.2026. До відповіді програма до їхнього сервера не звертається.
+	// Коли дозвіл буде: у NewQueue поставити Duka: true і підняти VERSION. Решта коду готова:
+	// свіжі свічки щогодини, останні тижні та GER40 за червень 2020 — листопад 2023.
+	Duka bool
+	Auto bool // качати все, чого ще немає, без запитань
 }
 
 // Кожне джерело качає у своїй черзі, незалежно від інших: HistData — два інструменти разом, Binance і Dukascopy — по одному.
@@ -522,7 +527,7 @@ func (j *Job) lane() string {
 }
 
 func NewQueue(s *Store) *Queue {
-	q := &Queue{store: s, wake: make(chan struct{}), cancel: map[*Job]context.CancelFunc{}, topped: map[string]time.Time{}, seen: map[string]uint32{}, deep: map[string]bool{}}
+	q := &Queue{store: s, wake: make(chan struct{}), cancel: map[*Job]context.CancelFunc{}, topped: map[string]time.Time{}, seen: map[string]uint32{}, deep: map[string]bool{}, Duka: os.Getenv("TT_DUKASCOPY") == "1"}
 	if b, err := os.ReadFile(q.path()); err == nil {
 		_ = json.Unmarshal(b, &q.jobs)
 	}
@@ -533,6 +538,9 @@ func NewQueue(s *Store) *Queue {
 		}
 		if j.State == "run" {
 			j.State = "wait"
+		}
+		if j.Phase == 1 && !q.Duka && !symbols[j.Sym].Crypto {
+			j.State, j.Note, j.Live = "done", "", false
 		}
 		known = append(known, j)
 	}
@@ -585,14 +593,21 @@ next:
 			}
 			last := bars[len(bars)-1].T
 			t := time.Unix(int64(last), 0)
-			// свято або пауза в торгах: коли минулого разу нічого не з'явилось, питаємо раз на пів години
-			if !behind(t, now) || q.seen[s] == last && now.Sub(q.topped[s]) < 30*time.Minute {
-				continue
-			}
-			q.seen[s] = last
-			j = &Job{Sym: s, Years: years, State: "wait", Total: years*12 + 1, Done: years * 12, Phase: 1, Live: true}
-			if now.Sub(t) > 45*24*time.Hour {
-				j.Phase, j.Live = 0, false
+			if !q.Duka { // HistData викладає нове раз на кілька тижнів: досить питати раз на добу
+				if now.Sub(t) < 48*time.Hour || now.Sub(q.topped[s]) < 24*time.Hour {
+					continue
+				}
+				j = &Job{Sym: s, Years: 1, State: "wait", Total: 13, Done: 12, Live: true}
+			} else {
+				// свято або пауза в торгах: коли минулого разу нічого не з'явилось, питаємо раз на пів години
+				if !behind(t, now) || q.seen[s] == last && now.Sub(q.topped[s]) < 30*time.Minute {
+					continue
+				}
+				q.seen[s] = last
+				j = &Job{Sym: s, Years: years, State: "wait", Total: years*12 + 1, Done: years * 12, Phase: 1, Live: true}
+				if now.Sub(t) > 45*24*time.Hour {
+					j.Phase, j.Live = 0, false
+				}
 			}
 		}
 		q.topped[s] = now
@@ -707,7 +722,7 @@ func (q *Queue) work(lane string, feed *Feed) {
 			q.cancel[j]()
 			delete(q.cancel, j)
 			j.Note, j.State = "", "done"
-			if err == nil && j.Phase == 0 && !symbols[j.Sym].Crypto {
+			if err == nil && j.Phase == 0 && q.Duka && !symbols[j.Sym].Crypto {
 				j.Phase, j.State = 1, "wait"
 			} else if errors.Is(err, context.Canceled) {
 				j.State, j.Note = "error", stopped
@@ -737,7 +752,10 @@ func (q *Queue) run(ctx context.Context, feed *Feed, j *Job, set func(func())) e
 			if ctx.Err() != nil {
 				return err
 			}
-			log.Print("HistData: ", err) // решту візьмемо з Dukascopy
+			log.Print("HistData: ", err)
+			if !q.Duka {
+				return err
+			}
 		}
 		if err := feed.loadFX(ctx, q.store, s, j.Years, now, say); err != nil {
 			return err

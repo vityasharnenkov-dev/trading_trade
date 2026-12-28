@@ -32,7 +32,7 @@ jobs:
   build:
     needs: check
     if: needs.check.outputs.new == 'true'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -100,7 +100,7 @@ jobs:
   # Установник для Mac: те саме на macOS.
   mac-installer:
     needs: build
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     env:
       GH_TOKEN: ${{ github.token }}
     steps:

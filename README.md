@@ -21,7 +21,7 @@
 
 Котирування в репозиторій не викладаємо: дозволу на це від джерел немає. Програма качає їх сама.
 
-Історія зберігається в `~/Library/Application Support/TrainingTrade` (Mac) або `%AppData%\TrainingTrade` (Windows). Джерела: HistData, Dukascopy; новини — Forex Factory та відкриті збірки його календаря. ES і Nasdaq — індексні CFD, не ф'ючерси CME.
+Історія зберігається в `~/Library/Application Support/TrainingTrade` (Mac) або `%AppData%\TrainingTrade` (Windows). Джерело свічок: HistData (Dukascopy вимкнено до письмового дозволу); новини — Forex Factory та відкриті збірки його календаря. ES і Nasdaq — індексні CFD, не ф'ючерси CME.
 
 ## Як випустити оновлення
 

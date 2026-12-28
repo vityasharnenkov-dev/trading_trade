@@ -305,7 +305,7 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
   // Завантажувач історії в програмі та імпорт CSV
   function jobs() {
     const e = $('jobs'); if (!e || !prog) return; const busy = prog.jobs.some(j => j.state === 'run' || j.state === 'wait'); $('jStop').hidden = !busy;
-    const L = Object.keys(ALL).map(k => [k, prog.jobs.find(j => j.sym === k)]), full = L.every(([k, j]) => prog.have[k] && (!j || j.live || j.state === 'done')); $('jSum').textContent = full ? 'Уся історія на місці. Свіжі свічки програма додає сама.' : 'Історія завантажується сама. Можна закрити це вікно й працювати.';
+    const L = Object.keys(ALL).map(k => [k, prog.jobs.find(j => j.sym === k)]), full = L.every(([k, j]) => prog.have[k] && (!j || j.live || j.state === 'done')); $('jSum').textContent = full ? 'Уся доступна історія на місці. Нові свічки додаються, коли HistData оновлює архів, раз на кілька тижнів. У GER40 може бракувати періоду з червня 2020 до листопада 2023.' : 'Історія завантажується сама. Можна закрити це вікно й працювати.';
     e.innerHTML = L.map(([k, j]) => { const go = j && !j.live && (j.state === 'run' || j.state === 'wait'), er = j?.state === 'error'; return `<div class="row"><div><b>${esc(ALL[k])}</b><span ${go || er ? '' : 'class="up"'}>${go ? (j.state === 'run' || j.done ? Math.floor(j.done / j.total * 100) + '%' : 'у черзі') : er ? 'спробую ще раз' : prog.have[k] ? 'готово' : 'у черзі'}</span></div>${go ? `<progress max="${+j.total}" value="${+j.done}"></progress>` : ''}${(go || er) && j.note ? `<small>${esc(j.note)}</small>` : ''}</div>`; }).join('');
   }
   let shown = {}, stale = false;

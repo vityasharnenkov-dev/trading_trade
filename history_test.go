@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -169,6 +171,9 @@ func TestTopUp(t *testing.T) {
 	put("GBPUSD", time.Minute)
 	put("XAUUSD", 100*24*time.Hour)
 	q := NewQueue(st)
+	q.mu.Lock()
+	q.Duka = true
+	q.mu.Unlock()
 	q.TopUp(now)
 	q.TopUp(now)
 	got := map[string]int{}
@@ -286,4 +291,37 @@ func settle(q *Queue) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// Без дозволу до Dukascopy не йде жоден запит: ні з нової черги, ні зі збереженої старою версією.
+func TestDukascopyOff(t *testing.T) {
+	var duka atomic.Int64
+	d := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { duka.Add(1); w.WriteHeader(404) }))
+	defer d.Close()
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(404) }))
+	defer h.Close()
+	t.Setenv("TT_DUKA", d.URL+"/")
+	t.Setenv("TT_HIST", h.URL+"/")
+	st := NewStore(t.TempDir())
+	now := time.Now().UTC()
+	x := now.AddDate(0, 0, -9)
+	if err := st.save("EURUSD", month{x.Year(), int(x.Month())}, []bar{{T: uint32(x.Unix()), O: 1, H: 1, L: 1, C: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(filepath.Join(st.dir, "queue.json"), []byte(`[{"sym":"GER40","years":10,"state":"run","total":121,"phase":1},{"sym":"XAUUSD","years":10,"state":"wait","total":121,"phase":1,"live":true}]`)); err != nil {
+		t.Fatal(err)
+	}
+	q := NewQueue(st)
+	q.TopUp(now)
+	q.Add([]string{"GBPUSD"}, 1)
+	for range 300 {
+		if !q.Busy() {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if q.Busy() || duka.Load() != 0 {
+		t.Fatal("запитів до Dukascopy:", duka.Load(), q.State()["jobs"])
+	}
+	settle(q)
 }
