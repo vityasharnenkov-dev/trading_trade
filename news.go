@@ -35,13 +35,15 @@ type newsSource struct {
 	name, url string
 	parse     func([]byte) ([]Event, error)
 	every     time.Duration
+	maybe     bool // файлу може не бути: це не помилка
 }
 
 var newsSources = []newsSource{
-	{"all", "https://raw.githubusercontent.com/EPSOFT/dataset-forexfactory/main/events.csv", parseEventsCSV, 90 * 24 * time.Hour},
-	{"high", "https://raw.githubusercontent.com/ehsanrs2/forexfactory-scraper/main/high_impact_events_calendar.csv", parseHighCSV, 7 * 24 * time.Hour},
-	{"recent", "https://raw.githubusercontent.com/timkraACN/ForexFactoryCalendar/main/data/events.json", parseWeek, 24 * time.Hour},
-	{"week", "https://nfs.faireconomy.media/ff_calendar_thisweek.json", parseWeek, 4 * time.Hour},
+	{"all", "https://raw.githubusercontent.com/EPSOFT/dataset-forexfactory/main/events.csv", parseEventsCSV, 90 * 24 * time.Hour, false},
+	{"high", "https://raw.githubusercontent.com/ehsanrs2/forexfactory-scraper/main/high_impact_events_calendar.csv", parseHighCSV, 24 * time.Hour, false},
+	{"recent", "https://raw.githubusercontent.com/timkraACN/ForexFactoryCalendar/main/data/events.json", parseWeek, time.Hour, false},
+	{"week", "https://nfs.faireconomy.media/ff_calendar_thisweek.json", parseWeek, time.Hour, false},
+	{"next", "https://nfs.faireconomy.media/ff_calendar_nextweek.json", parseWeek, time.Hour, true},
 }
 
 type News struct {
@@ -49,12 +51,13 @@ type News struct {
 	mu     sync.Mutex
 	ev     []Event
 	got    map[string]time.Time
+	tried  map[string]time.Time // невдалі спроби повторюємо не частіше, ніж раз на 10 хвилин
 	err    string
 	client *http.Client
 }
 
 func NewNews(dir string) *News {
-	n := &News{path: filepath.Join(dir, "news.json"), got: map[string]time.Time{}, client: &http.Client{Timeout: 90 * time.Second}}
+	n := &News{path: filepath.Join(dir, "news.json"), got: map[string]time.Time{}, tried: map[string]time.Time{}, client: &http.Client{Timeout: 90 * time.Second}}
 	var f struct {
 		Got map[string]time.Time
 		Ev  []Event
@@ -195,22 +198,16 @@ func mergeNews(old, add []Event) []Event {
 func (n *News) Loop() {
 	for {
 		n.Update(time.Now())
-		n.mu.Lock()
-		wait := 15 * time.Minute
-		if n.err != "" {
-			wait = time.Minute
-		}
-		n.mu.Unlock()
-		time.Sleep(wait)
+		time.Sleep(2 * time.Minute)
 	}
 }
 func (n *News) Update(now time.Time) {
-	n.mu.Lock()
-	n.err = ""
-	n.mu.Unlock()
 	for _, s := range newsSources {
 		n.mu.Lock()
-		due := now.Sub(n.got[s.name]) >= s.every
+		due := now.Sub(n.got[s.name]) >= s.every && now.Sub(n.tried[s.name]) >= 10*time.Minute
+		if due {
+			n.tried[s.name] = now
+		}
 		n.mu.Unlock()
 		if !due {
 			continue
@@ -221,10 +218,13 @@ func (n *News) Update(now time.Time) {
 		}
 		ev, err := n.fetch(url, s.parse)
 		n.mu.Lock()
-		if err != nil {
+		if err != nil && s.maybe {
+			n.got[s.name] = now
+		} else if err != nil {
 			log.Print("новини ", s.name, ": ", err)
 			n.err = "Частину новин не вдалося завантажити, спробую ще раз."
 		} else {
+			n.err = ""
 			n.ev, n.got[s.name] = mergeNews(n.ev, ev), now
 			if b, err := json.Marshal(map[string]any{"Got": n.got, "Ev": n.ev}); err == nil {
 				_ = writeFile(n.path, b)
@@ -256,6 +256,14 @@ func (n *News) fetch(url string, parse func([]byte) ([]Event, error)) ([]Event, 
 	return parse(b)
 }
 
+// last: до якого дня відомий розклад.
+func (n *News) last() int64 {
+	if len(n.ev) == 0 {
+		return 0
+	}
+	return n.ev[len(n.ev)-1].T
+}
+
 func (n *News) Between(a, b int64, min int) map[string]any {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -267,5 +275,5 @@ func (n *News) Between(a, b int64, min int) map[string]any {
 			out = append(out, e)
 		}
 	}
-	return map[string]any{"events": out, "total": len(n.ev), "error": n.err}
+	return map[string]any{"events": out, "total": len(n.ev), "error": n.err, "last": n.last()}
 }

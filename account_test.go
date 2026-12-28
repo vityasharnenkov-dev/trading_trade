@@ -268,3 +268,43 @@ func TestNews(t *testing.T) {
 		t.Fatal(err, w)
 	}
 }
+
+// Щогодини питаємо знову, невдачу повторюємо не раніше ніж за 10 хвилин, відсутній наступний тиждень не помилка.
+func TestNewsSchedule(t *testing.T) {
+	hits := map[string]int{}
+	down := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits[r.URL.Path]++
+		if r.URL.Path == "/next" || down && r.URL.Path == "/week" {
+			w.WriteHeader(404)
+			return
+		}
+		if r.URL.Path == "/week" || r.URL.Path == "/recent" {
+			_, _ = w.Write([]byte(`[{"title":"CPI","country":"USD","date":"2027-01-13T08:30:00-05:00","impact":"High"}]`))
+			return
+		}
+		_, _ = w.Write([]byte("ID,Currency,Impact,title,timeofevent\n1,USD,3,Old,15/5/5 18:45\n"))
+	}))
+	defer srv.Close()
+	t.Setenv("TT_NEWS", srv.URL)
+	n := NewNews(t.TempDir())
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	n.Update(now)
+	if n.err == "" {
+		t.Fatal("помилку тижневого файлу приховано")
+	}
+	n.Update(now.Add(5 * time.Minute))
+	if hits["/week"] != 1 {
+		t.Fatal("зачаста повторна спроба", hits)
+	}
+	down = false
+	n.Update(now.Add(11 * time.Minute))
+	n.Update(now.Add(30 * time.Minute))
+	if hits["/week"] != 2 || hits["/next"] != 1 || n.err != "" {
+		t.Fatal(hits, n.err)
+	}
+	n.Update(now.Add(75 * time.Minute))
+	if hits["/week"] != 3 || hits["/next"] != 2 || hits["/all"] != 1 {
+		t.Fatal(hits)
+	}
+}
