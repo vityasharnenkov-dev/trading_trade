@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Training Trade</title>
-<meta name="build" content="2612280247">
+<meta name="build" content="2612280250">
 <meta name="claude:search" content="A market replay trainer in Ukrainian. Rewind real price history, reveal it candle by candle, place practice trades with stop and target, draw on the chart with full style settings and review a journal with statistics. Liquid-glass panels over a coloured backdrop, six themes, grey chart with teal and black candles by default. Mac and Windows program can be downloaded from the page. Also known as a bar replay, backtesting or paper trading simulator.">
 <link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="app.css"></head><body>
@@ -29,7 +29,7 @@
 </aside>
 <footer>
 <div><button class="ic" id="cut" title="Обрати старт на графіку (C)" aria-pressed="false"></button><button class="ic" id="rand" title="Випадкове місце (R)"></button><button class="ic" id="back" title="Крок назад (←)"></button><button class="ic" id="play" title="Грати або пауза (пробіл)"></button><button class="ic" id="fwd" title="Крок уперед (→)"></button>
-<label class="stp">Крок<select id="stepsz" aria-label="Розмір кроку"></select></label><button id="smooth" aria-pressed="false" title="Плавно: свічка росте на очах">Плавно</button><label id="speedw" style="display:flex;align-items:center;gap:6px">Темп<input type="range" id="speed" min="0" max="8" step="1" aria-label="Швидкість"><span id="spv"></span></label></div>
+<div class="stp" role="group" aria-label="Крок перемотування"><button id="steplk" aria-pressed="true"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M8.500 11.500a3 3 0 0 0 4.300 0l2.700-2.700a3 3 0 0 0-4.300-4.300l-1 1M11.500 8.500a3 3 0 0 0-4.300 0l-2.700 2.700a3 3 0 0 0 4.300 4.300l1-1"/></svg><span>Як графік</span></button><select id="stepsz" aria-label="Крок перемотування"></select></div><button id="smooth" aria-pressed="false" title="Плавно: свічка росте на очах">Плавно</button><label id="speedw" style="display:flex;align-items:center;gap:6px">Темп<input type="range" id="speed" min="0" max="8" step="1" aria-label="Швидкість"><span id="spv"></span></label></div>
 <div id="scrubw"><input type="range" id="scrub" aria-label="Позиція в історії" min="0" step="1"></div>
 <div id="jumps" role="group" aria-label="Перейти"><button id="jDay" title="До наступного дня (1)">День ›</button><button id="jSes" title="До наступної сесії (2)">Сесія ›</button><button id="jNews" title="До наступної новини (3)">Новина ›</button></div><div id="clock"><select id="zone" aria-label="Часовий пояс"></select><button id="date" title="Перейти до дати" style="font-weight:600"></button></div>
 </footer>

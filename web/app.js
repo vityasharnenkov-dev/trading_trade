@@ -5,7 +5,7 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
   const LIST = [['Валюти', { EURUSD: 'EUR/USD', GBPUSD: 'GBP/USD', AUDUSD: 'AUD/USD', NZDUSD: 'NZD/USD', USDCHF: 'USD/CHF' }], ['Індекси', { GER40: 'GER40', JP225: 'JP225', ES: 'ES (S&P 500)', NASDAQ: 'Nasdaq 100' }], ['Метали', { XAUUSD: 'Золото XAU/USD', XAGUSD: 'Срібло XAG/USD' }]];
   const ALL = Object.assign({}, ...LIST.map(x => x[1])), PACKS = window.PACKS || []; // PACKS: що вкладено в саму сторінку
   const LOOK = { 'Сірий': THEMES.onyx.c, 'Темний': { bg: '#161616', up: '#1fa184', dn: '#d9d9d9', edge: '#8a8a8a', draw: '#ffffff' }, 'Світлий': { bg: '#ffffff', up: '#178a6e', dn: '#1b1b1b', edge: '#101010', draw: '#111111' } };
-  const SPEED = [.25, .5, 1, 2, 4, 8, 15, 30, 60], STEPS = [[1, '1 хв'], [2, '2 хв'], [5, '5 хв'], [15, '15 хв'], [30, '30 хв'], [60, '1 год'], [120, '2 год'], [240, '4 год'], [480, '8 год'], [1440, '1 день'], [10080, '1 тиждень']];
+  const SPEED = [.25, .5, 1, 2, 4, 8, 15, 30, 60], STEPS = [[1, '1 хв'], [2, '2 хв'], [5, '5 хв'], [15, '15 хв'], [30, '30 хв'], [60, '1 год'], [120, '2 год'], [240, '4 год'], [480, '8 год'], [1440, '1 день'], [10080, '1 тиждень'], [43200, '1 місяць']];
   const IND = [['ema1', 'EMA', 20], ['ema2', 'EMA', 50], ['ema3', 'EMA', 200], ['sma', 'SMA', 100], ['bb', 'Смуги Боллінджера', 20], ['vwap', 'VWAP за день'], ['vol', 'Обсяг'], ['rsi', 'RSI', 14], ['macd', 'MACD 12 26 9']];
   const icon = d => `<svg class="i" viewBox="0 0 20 20" aria-hidden="true">${d}</svg>`;
   // іконки власні: сітка 20×20, одна товщина лінії, точка = куди клікати
@@ -59,7 +59,7 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
   const app = {
     hov: null, settings: (o, t) => ed.settings(o, t), prec: () => D.prec, tick: () => 10 ** -D.prec, pos, sum: o => { const k = pos(o); return `Кількість ${k.qty}. Прибуток на цілі ${k.gain}, збиток на стопі ${k.risk}. Ризик до прибутку 1 : ${k.rr}.`; },
     pips: d => fx() ? num(Math.abs(d) / 10 ** (1 - D.prec), 1) + ' п.' : '', pnlAt(o, p) { const k = pos(o); return smoney(Core.pnl({ side: k.side, entry: o.pts[0].p, qty: k.units }, p, cfg())); },
-    part: 0, lots, quick, drop: dropLine, news: () => P.news.on ? newsL : null, now: () => D.t[cur] + D.base * Core.MIN, newsList, bands,
+    part: 0, lots, quick, ordered, drop: dropLine, news: () => P.news.on ? newsL : null, now: () => D.t[cur] + D.base * Core.MIN, newsList, bands,
     data: () => D, cur: () => cur, prefs: P, colors, fmt, tz, when, hoverT: null, contrast, shift: false, agg: tf => cache[tf] ??= Core.aggregate(D, tf, P.day === 'ny' && tf >= 240 ? Core.nyShift : null),
     get tool() { return tool; }, get sel() { return sel; }, get name() { return sets[S.active]?.name || ''; },
     drawings: () => ses.drawings, trades: () => ses.trades, draft: () => draft && { ...draft, price: entry(), type: otype(), qty: size().qty },
@@ -82,7 +82,7 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
       [['magnet', 'Магніт до тіл і тіней свічок', '<path d="M4 3v7a6 6 0 0 0 12 0V3h-4v7a2 2 0 0 1-4 0V3zM4 6h4M12 6h4"/>', P.magnet], ['labels', 'Рівні й підписи на фігурах', '<path d="M3 5.500h8M3 14.500h8M13.500 4v3M15.500 4h-2M13.500 13h2.500v3h-2.500z"/>', P.labels], ['hide', 'Сховати малюнки', '<path d="M2.500 10c3.500-6 11.500-6 15 0-3.500 6-11.500 6-15 0z"/><circle cx="10" cy="10" r="2.300"/>', P.hide], ['undo', 'Скасувати (Ctrl+Z)', '<path d="M7 4L3 8l4 4M3 8h9a5 5 0 0 1 0 9H8"/>'], ['redo', 'Повернути', '<path d="M13 4l4 4-4 4M17 8H8a5 5 0 0 0 0 9h4"/>'], ['clear', 'Стерти всі малюнки', '<path d="M4 6h12M8 6V3h4v3M6 6l1 11h6l1-11"/>']].map(([k, n, d, on]) => `<button class="ic" data-a="${k}" title="${n}" aria-label="${n}" ${on == null ? '' : `aria-pressed="${on}"`} ${k === 'undo' && !undoS.length || k === 'redo' && !redoS.length || k === 'clear' && !ses?.drawings.length ? 'disabled' : ''}>${icon(d)}</button>`).join('');
   }
   const reorder = (o, up) => { const f = JSON.stringify(ses.drawings); ses.drawings = ses.drawings.filter(x => x !== o); up ? ses.drawings.push(o) : ses.drawings.unshift(o); app.changed(f); paint(); };
-  const clone = o => { const f = JSON.stringify(ses.drawings), n = JSON.parse(JSON.stringify(o)), a = active, dy = a.py(0) - a.py(24); delete n.lock; delete n.al; n.pts = n.pts.map(p => ({ t: o.type === 'brush' ? a.fit(a.tf_(p.t) + 4) : a.it(a.ti(p.t) + 4), p: +(p.p - dy).toFixed(D.prec) })); ses.drawings.push(n); app.changed(f); app.select(n); };
+  const clone = o => { const f = JSON.stringify(ses.drawings), n = JSON.parse(JSON.stringify(o)), a = active, dy = a.py(0) - a.py(24); delete n.lock; delete n.al; delete n.ord; n.pts = n.pts.map(p => ({ t: o.type === 'brush' ? a.fit(a.tf_(p.t) + 4) : a.it(a.ti(p.t) + 4), p: +(p.p - dy).toFixed(D.prec) })); ses.drawings.push(n); app.changed(f); app.select(n); };
   const ed = Editor({ $, app, P, icon, esc, parse, toast, save, tz, zone: zname, dialog: (...a) => dialog(...a), snap: () => JSON.stringify(ses.drawings), remove: () => delSel(), order: reorder, clone, ticket: () => toTicket(), drop(o) { ses.drawings = ses.drawings.filter(x => x !== o); undoS.pop(); app.select(null); rail(); save(); } });
   function setTool(t) { tool = t; if (t && t !== 'cut' && P.hide) { P.hide = false; save(); } for (const c of charts) c.cancel(); if (t) app.select(null); rail(); $('cut').setAttribute('aria-pressed', t === 'cut'); if (t === 'cut') { pause(); toast('Натисніть на свічку, з якої почати.'); } }
   function history(from, to) { if (!from.length) return; to.push(JSON.stringify(ses.drawings)); ses.drawings = JSON.parse(from.pop()); app.select(null); rail(); save(); }
@@ -155,12 +155,19 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
   const random = () => { const a = app.agg(active.tf); jump(a.s[Math.max(1, Math.floor(a.n * (.1 + Math.random() * .8)))] - 1); }; $('rand').onclick = random;
   $('scrub').onchange = e => jump(+e.target.value); $('scrub').oninput = e => { pause(); $('date').textContent = when(D.t[+e.target.value]); };
   $('speed').value = P.speed; const spv = () => $('spv').textContent = num(SPEED[P.speed], SPEED[P.speed] < 1 ? 2 : 0) + '/с'; spv(); $('speed').oninput = e => { P.speed = +e.target.value; spv(); save(); };
-  $('stepsz').onchange = e => { P.step = e.target.value === 'tf' ? 'tf' : +e.target.value; run = null; save(); };
+  const stepName = () => STEPS.find(x => x[0] === stepTf())?.[1];
+  $('stepsz').onchange = e => { P.step = P.stepOwn = +e.target.value; run = null; ui(); save(); toast(`Крок завжди ${stepName()}, на будь-якому таймфреймі.`); };
+  $('steplk').onclick = () => { P.step = P.step === 'tf' ? P.stepOwn || stepTf() : 'tf'; run = null; ui(); save(); toast(P.step === 'tf' ? `Крок як графік: зараз ${stepName()}.` : `Крок завжди ${stepName()}, на будь-якому таймфреймі.`); };
   $('smooth').onclick = () => { P.smooth = !P.smooth; run = null; app.part = 0; paint(); ui(); save(); toast(P.smooth ? 'Плавно: свічка росте на очах.' : 'Свічки з’являються цілими.'); }; $('jDay').onclick = nextDay; $('jSes').onclick = () => nextSession(); $('jNews').onclick = nextNews; $('period').onclick = () => host.period(ses); $('home').onclick = () => { pause(); host.home(); };
   $('date').onclick = () => { const iso = t => new Date(t + tz(t)).toISOString().slice(0, 16); dialog('Перейти до дати', `<label class="f">Дата й час (${esc(zname())})<input id="jd" type="datetime-local" value="${iso(D.t[cur])}" min="${iso(D.t[0])}" max="${iso(D.t[D.n - 1])}"></label><p>Історія: ${when(D.t[0], false)} — ${when(D.t[D.n - 1], false)}.</p><button class="go" id="jg">Перейти</button>`); $('jg').onclick = () => { const v = $('jd').value; if (!v) return; const u = Date.parse(v + 'Z'); $('dlg').close(); jump(Core.lastLE(D.t, u - tz(u - tz(u)))); }; };
 
   // ── квиток
-  function start(side) { if (draft?.side === side) { draft = null; return ticket(); } const h = Core.atr(active.w) * 1.5 || D.c[cur] * .002, p = D.c[cur]; draft = { side, price: +(T.type === 'limit' ? p - side * h : T.type === 'stop' ? p + side * h : p).toFixed(D.prec) }; const e = draft.price; if (T.useSL) draft.sl = +(e - side * h).toFixed(D.prec); if (T.useTP) draft.tp = +(e + side * 2 * h).toFixed(D.prec); ticket(); }
+  function start(side) {
+    if (draft?.side === side) { draft = null; return ticket(); }
+    // виділено намальований лонг чи шорт у той самий бік, і ордера з нього ще немає: беремо рівні з малюнка
+    if (sel && isPos(sel) && !ordered(sel) && (sel.pts[1].p >= sel.pts[0].p ? 1 : -1) === side) { fromShape(sel); app.select(null); return ticket(); }
+    if (sel && isPos(sel)) app.select(null); if (ses.trades.some(o => Core.isPending(o) && !Core.isClosed(o) && o.side === side)) toast(`Ордер на ${side > 0 ? 'купівлю' : 'продаж'} вже чекає. Це буде ще один.`, 'Не треба', () => { draft = null; ticket(); });
+    const h = Core.atr(active.w) * 1.5 || D.c[cur] * .002, p = D.c[cur]; draft = { side, price: +(T.type === 'limit' ? p - side * h : T.type === 'stop' ? p + side * h : p).toFixed(D.prec) }; const e = draft.price; if (T.useSL) draft.sl = +(e - side * h).toFixed(D.prec); if (T.useTP) draft.tp = +(e + side * 2 * h).toFixed(D.prec); ticket(); }
   // «Авто»: ціна поруч із ринком — ринковий ордер, інакше ліміт або стоп, залежно від боку
   const otype = () => { if (T.type !== 'auto') return T.type; const px = D.c[cur], e = draft?.price ?? px; if (Math.abs(e - px) <= Math.max(10 ** -D.prec * 3, Core.atr(active.w) * .03)) return 'market'; return (e < px) === (draft.side > 0) ? 'limit' : 'stop'; };
   const entry = () => otype() === 'market' ? D.c[cur] : draft.price, balance = () => T.from === 'start' ? ses.balance : Core.stats(ses.trades, cfg()).balance;
@@ -191,14 +198,16 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
   $('oVal').oninput = e => { T[T.mode] = parse(e.target.value) || 0; for (const b of $('risks').children) b.setAttribute('aria-pressed', T.mode === 'risk' && +b.dataset.r === T.risk); summary(); paint(); save(); }; $('oMode').onchange = e => { T.mode = e.target.value; ticket(); };
   $('risks').onclick = e => { const r = +e.target.dataset.r; if (r) { T.mode = 'risk'; T.risk = r; ticket(); } }; $('from').onclick = e => { const v = e.target.dataset.v; if (v) { T.from = v; ticket(); } };
   for (const [id, k, n] of [['useSL', 'sl', 1], ['useTP', 'tp', -2]]) $(id).onchange = e => { T[id] = e.target.checked; if (e.target.checked) draft[k] = +(entry() - draft.side * n * (Core.atr(active.w) * 1.5 || entry() * .002)).toFixed(D.prec); else delete draft[k]; ticket(); };
+  function isPos(o) { return o.pts.length === 3 && /long|short|pos/.test(o.type); }
+  function ordered(o) { return !!o.ord && ses.trades.some(t => t.id === o.ord && !Core.isClosed(t)); }
   function place() {
     const er = check(); if (er) return toast(er); const t = D.t[cur], y = otype(), o = { id: Date.now().toString(36) + seq++, at: Date.now(), side: draft.side, type: y, sl: draft.sl, tp: draft.tp, sl0: draft.sl, qty: size().qty, tC: t }; if (y === 'market') { o.tF = t; o.entry = D.c[cur]; } else o.price = draft.price;
-    for (const k of ['sl', 'tp', 'sl0']) if (o[k] == null) delete o[k]; ses.trades.push(o); draft = null; ticket(); panel(); save(); toast(o.tF != null ? `Відкрито за ${fmt(o.entry)}. Гортайте далі.` : `${y === 'limit' ? 'Ліміт' : 'Стоп'}-ордер чекає на ціну ${fmt(o.price)}.`);
+    for (const k of ['sl', 'tp', 'sl0']) if (o[k] == null) delete o[k]; ses.trades.push(o); draft = null; ticket(); panel(); save(); toast(o.tF != null ? `Відкрито за ${fmt(o.entry)}. Гортайте далі.` : `${y === 'limit' ? 'Ліміт' : 'Стоп'}-ордер чекає на ціну ${fmt(o.price)}.`); return o;
   }
   $('submit').onclick = place;
   // одразу з намальованого лонга чи шорта: тип і розмір програма визначає сама
   function fromShape(o) { const [e, t, l] = o.pts, s = STY(o); draft = { side: t.p >= e.p ? 1 : -1, price: e.p, sl: l.p, tp: t.p }; T.type = 'auto'; if (s.rm !== '$') { T.mode = 'risk'; T.risk = s.risk; } }
-  function quick(o) { fromShape(o); const er = check(); if (er) { showTab('trade'); document.body.classList.add('side'); ticket(); return toast(er); } place(); }
+  function quick(o) { fromShape(o); const er = check(); if (er) { showTab('trade'); document.body.classList.add('side'); ticket(); return toast(er); } const t = place(); if (t) { o.ord = t.id; app.select(null); save(); } } // ордер стоїть: малюнок більше не перекриває його підписи
   function dropLine(o, k) {
     if (draft && !ses.trades.includes(o)) { if (k === 'sl' || k === 'tp') { delete draft[k]; T[k === 'sl' ? 'useSL' : 'useTP'] = false; } else draft = null; return ticket(); }
     if (k === 'close') { const px = D.c[cur]; Core.close(o, D.t[cur], px, 'Вручну', nextSeq()); toast(`Закрито: ${smoney(Core.pnl(o, px, cfg()))}`); } else if (k === 'drop') ses.trades = ses.trades.filter(x => x !== o); else { const v = o[k]; delete o[k]; toast(k === 'sl' ? 'Стоп знято.' : 'Ціль знято.', 'Повернути', () => { o[k] = v; panel(); paint(); }); } panel(); paint(); save();
@@ -250,7 +259,7 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
     $('tfs').innerHTML = Core.TFS.map(([m, n]) => `<button data-m="${m}" ${m >= D.base && m % D.base === 0 ? '' : `disabled title="Потрібна хвилинна історія: завантажте її в програмі"`} aria-pressed="${active.tf === m}">${n}</button>`).join('');
     $('sname').textContent = TT.title(ses, ALL) ; $('speriod').textContent = ses.from || ses.to ? `${ses.from ? when(ses.from, false) : 'початок'} — ${ses.to ? when(ses.to, false) : 'кінець історії'}` : 'без меж'; $('smooth').setAttribute('aria-pressed', P.smooth);
     const own = Object.entries(S.sets || {}), opt = ([k, n]) => `<option value="${esc(k)}" ${k === S.active ? 'selected' : ''}>${esc(n)}${sets[k] && !ready(k) ? ' ↓' : ''}</option>`; $('sym').innerHTML = LIST.map(([g, l]) => `<optgroup label="${g}">${Object.entries(l).map(opt).join('')}</optgroup>`).join('') + (own.length ? `<optgroup label="Ваші файли">${own.map(opt).join('')}</optgroup>` : ''); if ($('zone').value !== P.zone) $('zone').innerHTML = Zone.options(P.zone);
-    $('stepsz').innerHTML = '<option value="tf">Як графік</option>' + STEPS.filter(([m]) => m >= D.base && m % D.base === 0).map(([m, n]) => `<option value="${m}">${n}</option>`).join(''); $('stepsz').value = P.step; if (!$('stepsz').value) $('stepsz').value = P.step = 'tf';
+    const ln = P.step === 'tf', st = stepTf(); $('steplk').setAttribute('aria-pressed', ln); $('steplk').title = ln ? 'Крок прив’язано до графіка: гортає по одній свічці. Натисніть, щоб вибрати крок вручну' : 'Крок вибрано вручну. Натисніть, щоб прив’язати до графіка'; $('stepsz').innerHTML = STEPS.filter(([m]) => m >= D.base && m % D.base === 0 || m === st).map(([m, n]) => `<option value="${m}" ${m === st ? 'selected' : ''}>${n}</option>`).join('');
     $('bTwo').setAttribute('aria-pressed', P.two); $('main').classList.toggle('two', P.two); for (const c of charts) c.el.classList.toggle('on', c === active);
   }
   $('tfs').onclick = e => { const m = +e.target.dataset.m; if (!m) return; const mid = active.hoverT; active.tf = m; active.right = null; if (active === charts[0]) ses.tf = m; else P.tf2 = m; ui(); paint(); save(); };

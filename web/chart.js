@@ -233,12 +233,15 @@ class Chart {
   }
   lines() {
     const g = this.g, C = this.app.colors;
-    for (const l of this.tradeLines()) {
+    const L = this.tradeLines(), busy = this.btns.map(b => ({ ...b })); // спершу всі лінії, потім підписи: близькі стають поруч, а не один на одного
+    for (const l of L) {
+      const y = Math.round(this.y(l.p)) + .5; if (y < 0 || y > this.ph) continue;
+      g.strokeStyle = l.color; g.setLineDash(l.dash ? [6, 4] : []); g.beginPath(); g.moveTo(0, y); g.lineTo(this.pw, y); g.stroke(); g.setLineDash([]); this.tag(l.p, l.color, 3);
+    }
+    for (const l of L) {
       const y = Math.round(this.y(l.p)) + .5; if (y < 0 || y > this.ph) continue; const d = this.app.contrast(l.color);
-      g.strokeStyle = l.color; g.setLineDash(l.dash ? [6, 4] : []); g.beginPath(); g.moveTo(0, y); g.lineTo(this.pw, y); g.stroke(); g.setLineDash([]);
-      const a = g.measureText(l.q).width + 14, b = g.measureText(l.label).width + 14, w = a + b + 22, x = this.pw - w - 12; g.fillStyle = l.color; this.rr(x, y - 11, w, 22, 6); g.fill(); g.fillStyle = d; g.textAlign = 'left'; g.fillText(l.q, x + 7, y + .5); g.fillText(l.label, x + a + 7, y + .5);
+      const a = g.measureText(l.q).width + 14, b = g.measureText(l.label).width + 14, w = a + b + 22; let x = this.pw - w - 12; for (let n = 0; n < 12; n++) { const h = busy.find(r => x < r.x + r.w + 4 && x + w + 4 > r.x && y - 11 < r.y + r.h && y + 11 > r.y); if (!h) break; x = h.x - w - 6; } if (x < 70) x = this.pw - w - 12; busy.push({ x, y: y - 11, w, h: 22 }); g.fillStyle = l.color; this.rr(x, y - 11, w, 22, 6); g.fill(); g.fillStyle = d; g.textAlign = 'left'; g.fillText(l.q, x + 7, y + .5); g.fillText(l.label, x + a + 7, y + .5);
       g.strokeStyle = d; g.globalAlpha = .35; g.beginPath(); g.moveTo(x + a, y - 11); g.lineTo(x + a, y + 11); g.moveTo(x + a + b, y - 11); g.lineTo(x + a + b, y + 11); g.stroke(); g.globalAlpha = 1; const k = x + a + b + 11; g.lineWidth = 1.5; g.beginPath(); g.moveTo(k - 3.5, y - 3.5); g.lineTo(k + 3.5, y + 3.5); g.moveTo(k + 3.5, y - 3.5); g.lineTo(k - 3.5, y + 3.5); g.stroke(); g.lineWidth = 1; this.btns.push({ x: x + a + b, y: y - 11, w: 22, h: 22, run: l.x });
-      this.tag(l.p, l.color, 3);
     }
   }
 
@@ -296,7 +299,7 @@ class Chart {
         this.pill([`${r.why} ${this.app.pnlAt(o, r.p)}, розмір ${K.qty}`, `Ризик до прибутку 1 : ${K.rr}`], m, y + (sy > y ? 24 : -24), r.p * K.side >= e.p * K.side ? s.gain : s.loss);
       }
     }
-    if (sel && o.pts.length === 3 && /long|short|pos/.test(T)) this.button('Поставити ордер', Math.max(x, X) + 12, y, C.acc, () => this.app.quick(o));
+    if (sel && o.pts.length === 3 && /long|short|pos/.test(T) && !this.app.ordered(o)) this.button('Поставити ордер', Math.max(x, X) + 12, y, C.acc, () => this.app.quick(o));
     g.setLineDash([]);
     if (o.al) { const bx = T === 'trend' ? (x + X) / 2 : this.pw - 14, by = T === 'trend' ? (y + Y) / 2 : y; g.fillStyle = C.acc; g.beginPath(); g.arc(bx, by, 7, 0, 7); g.fill(); g.strokeStyle = this.app.contrast(C.acc); g.lineWidth = 1.5; g.beginPath(); g.moveTo(bx, by - 3.5); g.lineTo(bx, by); g.lineTo(bx + 2.5, by + 1.5); g.stroke(); }
     if (sel) for (const [a, b] of this.handles(o)) { g.fillStyle = C.bg; g.strokeStyle = C.acc; g.lineWidth = 2; g.beginPath(); o.lock ? g.rect(a - 3, b - 3, 6, 6) : g.arc(a, b, 5, 0, 7); g.fill(); g.stroke(); }
