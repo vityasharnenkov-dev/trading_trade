@@ -19,11 +19,11 @@ class Chart {
 
   // ── дані на момент курсора
   sync() {
-    const d = this.app.data(), cur = this.app.cur(), key = this.tf + ':' + cur;
+    const d = this.app.data(), cur = this.app.cur(), part = this.app.part || 0, key = this.tf + ':' + cur + ':' + part;
     if (this.d === d && this.key === key) return;
     const fresh = this.d !== d || this.vtf !== this.tf, last = this.w ? this.w.n - 1 : 0;
     const following = this.right != null && this.right >= last - 1;
-    this.a = this.app.agg(this.tf); this.w = Core.view(d, this.a, cur); this.d = d; this.key = key; this.vtf = this.tf; 
+    this.a = this.app.agg(this.tf); this.w = Core.view(d, this.a, cur, part); this.d = d; this.key = key; this.vtf = this.tf; 
     const now = this.w.n - 1;
     if (this.hold != null) { this.right = now + this.hold; this.hold = null; return; } // дані доповнено: вигляд не зсувається
     if (fresh || this.right == null) { this.right = now + 10; this.auto = true; }
@@ -53,14 +53,13 @@ class Chart {
   fit(i) { const k = Math.floor(i); return this.itx(k) + (i - k) * this.tf * Core.MIN; }
   itx(i) { const w = this.w, ms = this.tf * Core.MIN; return i < 0 ? w.t[0] + i * ms : i < w.n ? w.t[i] : w.t[w.n - 1] + (i - w.n + 1) * ms; }
   xy(o) { const T = o.type === 'brush' ? t => this.tf_(t) : t => this.ti(t); return o.pts.map(p => [this.x(T(p.t)), this.y(p.p)]); }
-  pt(x, y) {
-    let p = this.py(y); const i = Math.round(this.ix(x));
-    if (this.app.prefs.magnet && i >= 0 && i < this.w.n) {
-      const best = ['o', 'h', 'l', 'c'].map(k => this.w[k][i]).sort((a, b) => Math.abs(a - p) - Math.abs(b - p))[0];
-      if (Math.abs(this.y(best) - y) < 5) p = best;
-    }
-    return { t: this.it(i), p: this.round(p) };
+  // магніт: вершина й низ свічки, верх і низ її тіла — найближча до курсора точка
+  magnet(x, y) {
+    if (!this.app.prefs.magnet || !this.w) return null; const r = this.touch ? 26 : this.app.prefs.magR ?? 16, w = this.w, a = Math.max(0, Math.floor(this.ix(x - r))), b = Math.min(w.n - 1, Math.ceil(this.ix(x + r))); let best = null, d = r;
+    const own = Math.round(this.ix(x)), look = i => { for (const k of ['h', 'l', 'o', 'c']) { const p = w[k][i], X = this.x(i), Y = this.y(p), e = Math.hypot(Math.max(0, Math.abs(X - x) - this.bw / 2), Y - y); if (e < d) { d = e; best = { i, p, x: X, y: Y }; } } };
+    if (own >= a && own <= b) look(own); if (!best) for (let i = a; i <= b; i++) look(i); return best; // спершу свічка під курсором, потім сусідні
   }
+  pt(x, y) { const m = this.magnet(x, y); return m ? { t: this.w.t[m.i], p: m.p } : { t: this.it(this.ix(x)), p: this.round(this.py(y)) }; }
   round(p) { return +p.toFixed(this.d.prec); }
   fmt(p) { return this.app.fmt(p); }
   shown(o) { const t = o.s?.tfs; return !this.app.prefs.hide && (!t || t.includes(this.tf)); } // видимість на цьому таймфреймі
@@ -71,7 +70,7 @@ class Chart {
     const W = this.el.clientWidth, H = this.el.clientHeight, dpr = devicePixelRatio || 1, g = this.g, C = this.app.colors, P = this.app.prefs;
     if (W < 40 || H < 40) return;
     if (this.cv.width !== Math.round(W * dpr) || this.cv.height !== Math.round(H * dpr)) { this.cv.width = Math.round(W * dpr); this.cv.height = Math.round(H * dpr); }
-    this.tags = []; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = C.bg; g.fillRect(0, 0, W, H);
+    this.tags = []; this.btns = []; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = C.bg; g.fillRect(0, 0, W, H);
     g.font = '500 12px "Hanken Grotesk",system-ui,sans-serif'; g.textBaseline = 'middle';
     this.W = W; this.H = H;
     const subs = ['rsi', 'macd'].filter(k => P.ind[k]), sh = subs.length ? Math.min(96, H * .2) : 0;
@@ -108,7 +107,7 @@ class Chart {
     for (const q of times) { g.fillStyle = q.big ? C.ink : C.dim; g.fillText(q.s, q.x, H - 12); }
     g.strokeStyle = C.line; g.beginPath(); g.moveTo(this.pw + .5, 0); g.lineTo(this.pw + .5, H); g.moveTo(0, H - 25.5); g.lineTo(W, H - 25.5); g.stroke();
     this.lines(); const lc = w.c[w.n - 1]; this.tag(lc, lc >= w.o[w.n - 1] ? C.up : C.dn, 2); this.flush();
-    this.cross(); this.legend();
+    this.newsRow(a); this.cross(); const nh = this.mouse && this.newsAt(this.mouse); if (nh) this.newsTip(nh); this.legend();
   }
   priceTicks() {
     const raw = (this.hi - this.lo) / Math.max(2, this.ph / 56), e = 10 ** Math.floor(Math.log10(raw)), s = [1, 2, 2.5, 5, 10].find(k => k * e >= raw) * e, r = [];
@@ -128,12 +127,12 @@ class Chart {
     return r;
   }
   hours(a, b) { // обрані користувачем години, у часовому поясі графіка
-    const g = this.g, C = this.app.colors, on = this.app.prefs.hours.filter(h => h.on && h.a !== h.b), off = this.app.tz;
+    const g = this.g, C = this.app.colors, on = this.app.bands().filter(h => h.on && h.a !== h.b);
     on.forEach((h, j) => {
-      let s = -1; const inside = i => { const t = this.w.t[i], m = Math.floor((t + off(t)) / Core.MIN) % 1440; return h.a < h.b ? m >= h.a && m < h.b : m >= h.a || m < h.b; };
+      let s = -1; const inside = i => bandAt(h, this.w.t[i]);
       for (let i = a; i <= b + 1; i++) {
         const z = i <= b && inside(i) && (s < 0 || this.w.t[i] - this.w.t[i - 1] < 720 * Core.MIN); if (z === s >= 0) continue; if (z) { s = i; continue; }
-        const x = this.x(s - .5), w = this.x(i - .5) - x; g.globalAlpha = .13; g.fillStyle = h.c; g.fillRect(x, 0, w, this.ph); g.globalAlpha = 1; g.fillRect(x, this.ph - 4 - j * 5, w, 3);
+        const x = this.x(s - .5), w = this.x(i - .5) - x; g.fillStyle = h.c; if (this.app.prefs.bandFill) { g.globalAlpha = .12; g.fillRect(x, 0, w, this.ph); g.globalAlpha = 1; } g.fillRect(x, this.ph - 4 - j * 5, w, 3);
         if (w > g.measureText(h.n).width + 10) { g.fillStyle = C.ink; g.textAlign = 'left'; g.fillText(h.n, x + 5, this.ph - 28 - j * 15); } s = -1; if (i <= b && inside(i)) s = i;
       }
     });
@@ -198,11 +197,14 @@ class Chart {
     for (const g of G) g.L.forEach((t, i) => this.label(Math.max(10, Math.min(this.ph - 10, g.c + (i - (g.L.length - 1) / 2) * n)), t.s, t.bg));
   }
   label(y, s, bg, fg = this.app.contrast(bg)) { const g = this.g; g.fillStyle = bg; this.rr(this.pw + 3, Math.round(y) - 10, this.axW - 6, 20, 5); g.fill(); g.fillStyle = fg; g.textAlign = 'left'; g.fillText(s, this.pw + 8, Math.round(y) + .5); }
+  // натискна кнопка на полотні
+  button(s, x, y, bg, run) { const g = this.g, w = g.measureText(s).width + 20; x = Math.min(x, this.pw - w - 6); g.setLineDash([]); g.fillStyle = bg; this.rr(x, y - 13, w, 26, 8); g.fill(); g.fillStyle = this.app.contrast(bg); g.textAlign = 'left'; g.fillText(s, x + 10, y + .5); this.btns.push({ x, y: y - 13, w, h: 26, run }); }
+  btnAt(m) { return this.btns?.find(b => m.x >= b.x && m.x <= b.x + b.w && m.y >= b.y && m.y <= b.y + b.h); }
   rr(x, y, w, h, r) { const g = this.g; g.beginPath(); g.roundRect(x, y, w, h, Math.min(r, Math.abs(w) / 2, h / 2)); }
   span() { // смуга на шкалах біля виділеної фігури
     const o = this.app.sel, g = this.g, C = this.app.colors; if (!o || !this.shown(o) || o.pts.length < 2) return; const q = this.xy(o), X = q.map(z => z[0]), Y = q.map(z => z[1]), a = Math.max(0, Math.min(...Y)), b = Math.min(this.ph, Math.max(...Y)), l = Math.max(0, Math.min(...X)), r = Math.min(this.pw, Math.max(...X));
     g.fillStyle = rgba(C.acc, .3); if (b > a) g.fillRect(this.pw + 1, a, this.axW, b - a); if (r > l) g.fillRect(l, this.H - 25, r - l, 25);
-    if (!/brush|path|long|short|pos/.test(o.type)) for (const z of o.pts) this.tag(z.p, C.acc, 1);
+    if (this.app.prefs.labels && !/brush|path|long|short|pos/.test(o.type)) for (const z of o.pts) this.tag(z.p, C.acc, 1);
   }
 
   // ── угоди
@@ -219,12 +221,12 @@ class Chart {
       g.fillStyle = c; g.strokeStyle = C.bg; g.beginPath(); const s = o.side > 0 ? 1 : -1; g.moveTo(x, y); g.lineTo(x - 6, y + 11 * s); g.lineTo(x + 6, y + 11 * s); g.closePath(); g.fill(); g.stroke();
     }
   }
-  tradeLines() { // [{p, label, color, dash, set}] — set є в тих, що тягнуться
+  tradeLines() { // [{p, label, color, dash, o, k}] — k є в тих, що тягнуться
     const C = this.app.colors, r = [], push = (o, draft) => {
-      const c = o.side > 0 ? C.gain : C.loss, e = o.entry ?? o.price, pr = p => this.app.moneyAt(o, p);
-      if (e != null) r.push({ p: e, label: draft ? (o.side > 0 ? 'Купівля' : 'Продаж') : o.tF != null ? (o.side > 0 ? 'Лонг ' : 'Шорт ') + pr(this.w.c[this.w.n - 1]) : { limit: 'Ліміт', stop: 'Стоп' }[o.type], color: c, dash: o.tF == null, o, k: o.tF == null && o.type !== 'market' ? 'price' : null });
-      if (o.sl != null) r.push({ p: o.sl, label: 'SL ' + pr(o.sl), color: C.loss, dash: true, o, k: 'sl' });
-      if (o.tp != null) r.push({ p: o.tp, label: 'TP ' + pr(o.tp), color: C.gain, dash: true, o, k: 'tp' });
+      const c = o.side > 0 ? C.gain : C.loss, e = o.entry ?? o.price, pr = p => this.app.moneyAt(o, p), q = this.app.lots(o.qty);
+      if (e != null) r.push({ p: e, q, label: o.tF != null ? pr(this.w.c[this.w.n - 1]) : (o.side > 0 ? 'Купити' : 'Продати') + ', ' + { market: 'ринок', limit: 'ліміт', stop: 'стоп' }[o.type], color: o.tF != null ? c : C.acc, dash: o.tF == null, o, k: o.tF == null && (draft || o.type !== 'market') ? 'price' : null, x: () => this.app.drop(o, o.tF != null ? 'close' : 'drop') });
+      if (o.sl != null) r.push({ p: o.sl, q, label: pr(o.sl), color: C.loss, dash: true, o, k: 'sl', x: () => this.app.drop(o, 'sl') });
+      if (o.tp != null) r.push({ p: o.tp, q, label: pr(o.tp), color: C.gain, dash: true, o, k: 'tp', x: () => this.app.drop(o, 'tp') });
     };
     for (const o of this.app.trades()) if (!Core.isClosed(o)) push(o); const d = this.app.draft(); if (d) push(d, true);
     return r;
@@ -232,23 +234,39 @@ class Chart {
   lines() {
     const g = this.g, C = this.app.colors;
     for (const l of this.tradeLines()) {
-      const y = Math.round(this.y(l.p)) + .5; if (y < 0 || y > this.ph) continue;
+      const y = Math.round(this.y(l.p)) + .5; if (y < 0 || y > this.ph) continue; const d = this.app.contrast(l.color);
       g.strokeStyle = l.color; g.setLineDash(l.dash ? [6, 4] : []); g.beginPath(); g.moveTo(0, y); g.lineTo(this.pw, y); g.stroke(); g.setLineDash([]);
-      const tw = g.measureText(l.label).width + 14, x = this.pw - tw - 12; g.fillStyle = l.color; this.rr(x, y - 10, tw, 20, 5); g.fill(); g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText(l.label, x + 7, y + .5);
+      const a = g.measureText(l.q).width + 14, b = g.measureText(l.label).width + 14, w = a + b + 22, x = this.pw - w - 12; g.fillStyle = l.color; this.rr(x, y - 11, w, 22, 6); g.fill(); g.fillStyle = d; g.textAlign = 'left'; g.fillText(l.q, x + 7, y + .5); g.fillText(l.label, x + a + 7, y + .5);
+      g.strokeStyle = d; g.globalAlpha = .35; g.beginPath(); g.moveTo(x + a, y - 11); g.lineTo(x + a, y + 11); g.moveTo(x + a + b, y - 11); g.lineTo(x + a + b, y + 11); g.stroke(); g.globalAlpha = 1; const k = x + a + b + 11; g.lineWidth = 1.5; g.beginPath(); g.moveTo(k - 3.5, y - 3.5); g.lineTo(k + 3.5, y + 3.5); g.moveTo(k + 3.5, y - 3.5); g.lineTo(k - 3.5, y + 3.5); g.stroke(); g.lineWidth = 1; this.btns.push({ x: x + a + b, y: y - 11, w: 22, h: 22, run: l.x });
       this.tag(l.p, l.color, 3);
     }
   }
 
+  // ── новини: позначки над шкалою часу; факт видно лише тоді, коли він уже вийшов
+  newsRow(a) {
+    this.news = []; const N = this.app.news(), g = this.g, C = this.app.colors; if (!N?.length) return; const t0 = this.it(a), t1 = this.it(Math.ceil(this.ix(this.pw))), at = Core.lastLE(N.t, t0 - 1) + 1, m = new Map();
+    for (let i = at; i < N.length && N[i].t * 1000 <= t1; i++) { const k = this.ti(N[i].t * 1000); if (!m.has(k)) m.set(k, []); m.get(k).push(N[i]); }
+    const y = this.H - 26 - 11; let px = -99;
+    for (const [i, L] of m) { const x = this.x(i); if (x < 4 || x > this.pw - 4) continue; const I = Math.max(...L.map(e => e.i)); if (x - px < 9 && this.news.length) { const q = this.news[this.news.length - 1]; q.L.push(...L); q.I = Math.max(q.I, I); continue; } px = x; this.news.push({ x, y, L: [...L], I }); }
+    for (const q of this.news) { g.fillStyle = NEWS[q.I][1]; g.strokeStyle = C.bg; g.lineWidth = 1.5; g.beginPath(); g.moveTo(q.x, y - 6); g.lineTo(q.x + 6, y); g.lineTo(q.x, y + 6); g.lineTo(q.x - 6, y); g.closePath(); g.fill(); g.stroke(); } g.lineWidth = 1;
+  }
+  newsAt(m) { return this.news?.find(q => Math.abs(q.x - m.x) < 8 && Math.abs(q.y - m.y) < 9); }
+  newsTip(q) {
+    const g = this.g, C = this.app.colors, now = this.app.now(), L = [...q.L].sort((a, b) => b.i - a.i || a.t - b.t), S = L.slice(0, 7).map(e => ({ e, s: `${this.app.when(e.t * 1000).slice(-5)}  ${e.c}  ${e.n}`, d: [e.a && e.t * 1000 <= now ? 'факт ' + e.a : '', e.f && 'прогноз ' + e.f, e.p && 'було ' + e.p].filter(Boolean).join('   ') })); if (L.length > 7) S.push({ s: `ще ${L.length - 7}, натисніть, щоб побачити всі`, d: '' });
+    const w = Math.max(...S.map(z => Math.max(g.measureText(z.s).width, g.measureText(z.d).width))) + 34, h = S.reduce((a, z) => a + (z.d ? 36 : 21), 0) + 14, x = Math.max(6, Math.min(this.pw - w - 6, q.x - w / 2)); let y = q.y - 14 - h; g.fillStyle = C.ink; this.rr(x, y, w, h, 10); g.fill(); y += 7; g.textAlign = 'left';
+    for (const z of S) { if (z.e) { g.fillStyle = NEWS[z.e.i][1]; g.beginPath(); g.arc(x + 13, y + 11, 4, 0, 7); g.fill(); } g.fillStyle = C.bg; g.fillText(z.s, x + 24, y + 11); if (z.d) { g.globalAlpha = .7; g.fillText(z.d, x + 24, y + 26); g.globalAlpha = 1; } y += z.d ? 36 : 21; }
+  }
+
   // ── фігури
   shape(o, sel) {
-    const g = this.g, C = this.app.colors, T = o.type, s = STY(o), q = this.xy(o), [x, y] = q[0], [X, Y] = q[1] || q[0], hot = sel || o === this.app.hov, base = s.col ?? C.draw, col = rgba(base, s.a), tint = (k, a = s[ALPHA[k]]) => rgba(TINT(s, k, C), a);
+    const g = this.g, C = this.app.colors, T = o.type, s = STY(o), q = this.xy(o), [x, y] = q[0], [X, Y] = q[1] || q[0], hot = sel || o === this.app.hov, lab = this.app.prefs.labels && s.lab !== 0, tags = this.app.prefs.labels && s.tag, base = s.col ?? C.draw, col = rgba(base, s.a), tint = (k, a = s[ALPHA[k]]) => rgba(TINT(s, k, C), a);
     const pen = (c = col, w = s.w, d = s.d) => { g.strokeStyle = c; g.lineWidth = w; g.setLineDash(DASH(d, w)); }, sharp = v => Math.round(v) + (s.w % 2 ? .5 : 0);
     pen(); g.fillStyle = col; g.textAlign = 'left'; g.lineJoin = 'round'; g.lineCap = s.d ? 'butt' : 'round';
     const seg = (a, b, c, d) => { if (a === c) a = c = sharp(a); if (b === d) b = d = sharp(b); g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); }, run = () => { g.beginPath(); q.forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b)); g.stroke(); };
     const head = (a, b, c, d) => { const r = Math.atan2(d - b, c - a), n = 8 + s.w * 1.5; g.setLineDash([]); g.beginPath(); g.moveTo(c - n * Math.cos(r - .5), d - n * Math.sin(r - .5)); g.lineTo(c, d); g.lineTo(c - n * Math.cos(r + .5), d - n * Math.sin(r + .5)); g.stroke(); g.setLineDash(DASH(s.d, s.w)); };
     const ends = L => { const n = L.length; if (n < 2) return; const e = (k, a, b) => { if (k === 1) head(...a, ...b); if (k === 2) { g.setLineDash([]); g.fillStyle = C.bg; g.beginPath(); g.arc(...b, 3 + s.w * .7, 0, 7); g.fill(); g.stroke(); g.setLineDash(DASH(s.d, s.w)); } }; e(s.e1, L[1], L[0]); e(s.e2, L[n - 2], L[n - 1]); };
     const box = (c, y1 = y, y2 = Y) => { g.fillStyle = c; g.fillRect(x, y1, X - x, y2 - y1); };
-    if (T === 'hline' || T === 'hray') { seg(T === 'hray' ? x : 0, y, this.pw, y); if (s.tag) this.tag(o.pts[0].p, base); this.words(o, s, [T === 'hray' ? x : 0, y], [this.pw, y]); }
+    if (T === 'hline' || T === 'hray') { seg(T === 'hray' ? x : 0, y, this.pw, y); if (tags) this.tag(o.pts[0].p, base); this.words(o, s, [T === 'hray' ? x : 0, y], [this.pw, y]); }
     if (T === 'vline') seg(x, 0, x, this.ph);
     if (T === 'trend') { seg(x, y, X, Y); ends(q); this.words(o, s, ...(x <= X ? [q[0], q[1]] : [q[1], q[0]])); }
     if (T === 'ray') seg(x, y, ...this.rayEnd(x, y, X, Y));
@@ -260,10 +278,10 @@ class Chart {
       const [a, b] = o.pts, l = s.ext === 'both' ? 0 : Math.min(x, X), r = s.ext ? this.pw : Math.max(x, X, l + 40), L = s.lv.filter(v => v.on).map(v => ({ ...v, y: this.y(b.p + (a.p - b.p) * v.v), p: b.p + (a.p - b.p) * v.v })).sort((m, n) => m.v - n.v), lc = v => v.c ?? base;
       if (s.bands) L.forEach((v, i) => { if (i) { g.fillStyle = rgba(lc(v), s.fa); g.fillRect(l, v.y, r - l, L[i - 1].y - v.y); } });
       if (s.tlon) { pen(tint('tl'), 1, 1); seg(x, y, X, Y); }
-      for (const v of L) { const c = rgba(lc(v), v.a * s.a); pen(c); seg(l, v.y, r, v.y); if (s.lab || hot) { g.fillStyle = C.ink; g.textAlign = 'left'; g.fillText(`${v.v}  ${this.fmt(v.p)}`, s.ext ? l + 8 : r + 6, v.y - (s.ext ? 9 : 0)); } }
+      for (const v of L) { const c = rgba(lc(v), v.a * s.a); pen(c); seg(l, v.y, r, v.y); if (lab) { g.fillStyle = C.ink; g.textAlign = 'left'; g.fillText(`${v.v}  ${this.fmt(v.p)}`, s.ext ? l + 8 : r + 6, v.y - (s.ext ? 9 : 0)); } }
     }
-    if (T === 'drange') { const m = (y + Y) / 2, [a, b] = o.pts, n = this.ti(b.t) - this.ti(a.t), h = Math.abs(b.t - a.t) / 36e5; box(tint('fill')); seg(x, y, x, Y); seg(X, y, X, Y); seg(x, m, X, m); head(x, m, X, m); this.pill(`${n} бар.  ${h >= 48 ? (h / 24).toFixed(1) + ' дн' : +h.toFixed(1) + ' год'}`, (x + X) / 2, Math.max(y, Y) + 16, base); this.under(o, s, (x + X) / 2, Math.max(y, Y) + 30); }
-    if (T === 'prange') { const m = (x + X) / 2, [a, b] = o.pts, d = b.p - a.p, c = base; box(tint('fill')); seg(x, y, X, y); seg(x, Y, X, Y); seg(m, y, m, Y); head(m, y, m, Y); const at = Y + (d >= 0 ? -16 : 16); this.pill(`${d >= 0 ? '+' : '−'}${this.fmt(Math.abs(d))}  ${(d / a.p * 100).toFixed(2)}%  ${this.app.pips(d)}`.trim(), m, at, c); this.under(o, s, m, d >= 0 ? at - 16 - this.lines_(o, s).length * s.ts * 1.3 : at + 14); }
+    if (T === 'drange') { const m = (y + Y) / 2, [a, b] = o.pts, n = this.ti(b.t) - this.ti(a.t), h = Math.abs(b.t - a.t) / 36e5; box(tint('fill')); seg(x, y, x, Y); seg(X, y, X, Y); seg(x, m, X, m); head(x, m, X, m); if (lab) this.pill(`${n} бар.  ${h >= 48 ? (h / 24).toFixed(1) + ' дн' : +h.toFixed(1) + ' год'}`, (x + X) / 2, Math.max(y, Y) + 16, base); this.under(o, s, (x + X) / 2, Math.max(y, Y) + 30); }
+    if (T === 'prange') { const m = (x + X) / 2, [a, b] = o.pts, d = b.p - a.p, c = base; box(tint('fill')); seg(x, y, X, y); seg(x, Y, X, Y); seg(m, y, m, Y); head(m, y, m, Y); const at = Y + (d >= 0 ? -16 : 16); if (lab) this.pill(`${d >= 0 ? '+' : '−'}${this.fmt(Math.abs(d))}  ${(d / a.p * 100).toFixed(2)}%  ${this.app.pips(d)}`.trim(), m, at, c); this.under(o, s, m, d >= 0 ? at - 16 - this.lines_(o, s).length * s.ts * 1.3 : at + 14); }
     if (TEXTY[T]) {
       const [bx, by, bw, bh, ls] = this.box(o, x, y); g.setLineDash([]);
       if (T !== 'text') { g.fillStyle = tint('bg'); pen(tint('bd'), s.w, s.d); this.rr(bx, by, bw, bh, 7); if (T === 'note') { g.moveTo(bx + 1, by + bh - 14); g.lineTo(x, y); g.lineTo(bx + 14, by + bh - 1); } g.fill(); this.rr(bx, by, bw, bh, 7); g.stroke(); if (T === 'note') { g.beginPath(); g.moveTo(bx + 1, by + bh - 8); g.lineTo(x, y); g.lineTo(bx + 12, by + bh); g.stroke(); } else seg(x, by + bh, x, y); }
@@ -271,13 +289,14 @@ class Chart {
     }
     if (o.pts.length === 3 && /long|short|pos/.test(T)) {
       s.loss ??= C.dn; const [e, t, l] = o.pts, ty = q[1][1], sy = q[2][1], w = X - x, K = this.app.pos(o); g.setLineDash([]);
-      box(rgba(s.gain, s.ga), y, ty); box(rgba(s.loss, s.la), y, sy); pen(); seg(x, y, X, y); g.setLineDash([]); if (s.tag) { this.tag(t.p, s.gain); this.tag(l.p, s.loss); }
-      if (hot || s.lab === 'on') {
+      box(rgba(s.gain, s.ga), y, ty); box(rgba(s.loss, s.la), y, sy); pen(); seg(x, y, X, y); g.setLineDash([]); if (tags) { this.tag(t.p, s.gain); this.tag(l.p, s.loss); }
+      if (lab && s.lab !== 'off' && (hot || s.lab === 'on')) {
         const m = x + w / 2, r = this.result(o), d = p => `${this.fmt(Math.abs(p - e.p))} (${(Math.abs(p - e.p) / e.p * 100).toFixed(2)}%) ${this.app.pips(p - e.p)}`.trim();
         this.pill(`Ціль ${d(t.p)}, рахунок ${K.win}`, m, ty + (ty < y ? -14 : 14), s.gain); this.pill(`Стоп ${d(l.p)}, рахунок ${K.lose}`, m, sy + (sy < y ? -14 : 14), s.loss);
         this.pill([`${r.why} ${this.app.pnlAt(o, r.p)}, розмір ${K.qty}`, `Ризик до прибутку 1 : ${K.rr}`], m, y + (sy > y ? 24 : -24), r.p * K.side >= e.p * K.side ? s.gain : s.loss);
       }
     }
+    if (sel && o.pts.length === 3 && /long|short|pos/.test(T)) this.button('Поставити ордер', Math.max(x, X) + 12, y, C.acc, () => this.app.quick(o));
     g.setLineDash([]);
     if (o.al) { const bx = T === 'trend' ? (x + X) / 2 : this.pw - 14, by = T === 'trend' ? (y + Y) / 2 : y; g.fillStyle = C.acc; g.beginPath(); g.arc(bx, by, 7, 0, 7); g.fill(); g.strokeStyle = this.app.contrast(C.acc); g.lineWidth = 1.5; g.beginPath(); g.moveTo(bx, by - 3.5); g.lineTo(bx, by); g.lineTo(bx + 2.5, by + 1.5); g.stroke(); }
     if (sel) for (const [a, b] of this.handles(o)) { g.fillStyle = C.bg; g.strokeStyle = C.acc; g.lineWidth = 2; g.beginPath(); o.lock ? g.rect(a - 3, b - 3, 6, 6) : g.arc(a, b, 5, 0, 7); g.fill(); g.stroke(); }
@@ -327,6 +346,7 @@ class Chart {
   hover() { const m = this.app.hoverT; if (m == null) return null; const i = this.ti(m); return i >= 0 && i < this.w.n ? i : null; }
   cross() {
     const m = this.mouse, g = this.g, C = this.app.colors, ht = this.app.hoverT; if (ht == null) return;
+    const z = m && ((this.app.tool && this.app.tool !== 'cut' && this.app.tool !== 'brush') || /place|path/.test(this.act?.k) || (this.act?.k === 'draw' && this.act.h.h != null)) && !this.app.shift ? this.magnet(m.x, m.y) : null; if (z) { g.strokeStyle = C.acc; g.lineWidth = 2; g.beginPath(); g.arc(z.x, z.y, 6, 0, 7); g.stroke(); g.lineWidth = 1; }
     const i = m ? Math.round(this.ix(m.x)) : this.ti(ht), x = Math.round(this.x(i)) + .5; if (x < 0 || x > this.pw) return;
     if (this.app.tool === 'cut' && m) { g.fillStyle = C.plane; g.globalAlpha = .7; g.fillRect(x + this.bw / 2, 0, this.pw - x - this.bw / 2, this.ph); g.globalAlpha = 1; g.fillStyle = C.mark; g.fillRect(x + this.bw / 2, 0, 3, this.ph); }
     g.strokeStyle = C.dim; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, this.H - 26); if (m && m.y < this.ph) { g.moveTo(0, Math.round(m.y) + .5); g.lineTo(this.pw, Math.round(m.y) + .5); } g.stroke(); g.setLineDash([]);
@@ -365,9 +385,9 @@ class Chart {
   }
   hoverAt(m) { const inside = m.x <= this.pw && m.y <= this.H - 26; this.mouse = inside ? m : null; this.app.hoverT = inside ? this.it(this.ix(m.x)) : null; this.app.hov = inside && !this.act && !this.app.tool ? this.app.drawings().filter(o => this.shown(o) && this.hit(o, m.x, m.y)).pop() || null : null; this.cursor(m); }
   lineAt(m) { return m.x < this.pw ? this.tradeLines().filter(l => l.k && Math.abs(this.y(l.p) - m.y) < (this.touch ? 16 : 7)).pop() : null; }
-  cursor(m) { this.cv.style.cursor = m.x > this.pw ? 'ns-resize' : m.y > this.H - 26 ? 'ew-resize' : this.app.tool ? 'crosshair' : this.act?.k === 'pan' ? 'grabbing' : this.lineAt(m) ? 'ns-resize' : this.app.hov ? 'pointer' : 'crosshair'; }
+  cursor(m) { this.cv.style.cursor = m.x > this.pw ? 'ns-resize' : m.y > this.H - 26 ? 'ew-resize' : this.app.tool ? 'crosshair' : this.act?.k === 'pan' ? 'grabbing' : this.lineAt(m) ? 'ns-resize' : this.app.hov || this.btnAt(m) || this.newsAt(m) ? 'pointer' : 'crosshair'; }
   start(m) {
-    const app = this.app, T = app.tool;
+    const app = this.app, T = app.tool, b = !T && this.btnAt(m), nw = !T && this.newsAt(m); if (b) { this.act = { k: 'hold' }; b.run(); return; } if (nw) { this.act = { k: 'hold' }; app.newsList(nw.L); return; }
     if (m.x > this.pw) return this.act = { k: 'py', y: m.y, lo: this.lo, hi: this.hi };
     if (m.y > this.H - 26) return this.act = { k: 'tx', x: m.x, bw: this.bw };
     if (T === 'cut') return this.act = { k: 'cut' };
@@ -425,4 +445,5 @@ class Chart {
   }
   cancel() { this.temp = null; this.act = null; this.paint(); }
 }
+const NEWS = [['Вихідний', '#8c8c8c'], ['Низька', '#ffd84a'], ['Середня', '#ff9a3c'], ['Висока', '#f0443a']];
 const MON = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'], p2 = n => String(n).padStart(2, '0');

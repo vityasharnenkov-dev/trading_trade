@@ -1,14 +1,15 @@
 # Перевірка на справжньому Windows: тести, запуск готової програми з релізу, самозаміна двигуна новішим.
 name: windows
 on:
-  push:
-    branches: [main]
-    paths: ['**.go', 'VERSION', '.gitattributes', '.github/workflows/windows.yml']
   workflow_dispatch:
+  workflow_run: # після готового релізу, щоб перевіряти саме його
+    workflows: [release]
+    types: [completed]
 permissions:
   contents: read
 jobs:
   check:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: windows-latest
     defaults:
       run:
@@ -31,9 +32,8 @@ jobs:
           sleep 5
           curl -fsS http://localhost:8799/api/ping
           curl -fsS http://localhost:8799/ | grep -q "Training Trade"
-          curl -fsS -H 'X-Training-Trade: 1' -d '{"syms":["EURUSD"],"years":1}' http://localhost:8799/api/load
-          sleep 25; echo; curl -fsS http://localhost:8799/api/state | tee state.json; echo
-          grep -q '"have":{"EURUSD":' state.json
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8799/api/state)" = 401 ] || { echo "дані відкриті без входу"; exit 1; }
+          curl -fsS -H 'X-Training-Trade: 1' -d '{"Login":"тест"}' http://localhost:8799/api/request | grep -q TTR.
           taskkill //F //IM "Training Trade.exe"
       - name: Самозаміна двигуна
         run: |

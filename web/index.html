@@ -1,39 +1,40 @@
 <!DOCTYPE html>
 <html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Training Trade</title>
-<meta name="build" content="2612280029">
+<meta name="build" content="2612280132">
 <meta name="claude:search" content="A market replay trainer in Ukrainian. Rewind real price history, reveal it candle by candle, place practice trades with stop and target, draw on the chart with full style settings and review a journal with statistics. Liquid-glass panels over a coloured backdrop, six themes, grey chart with teal and black candles by default. Mac and Windows program can be downloaded from the page. Also known as a bar replay, backtesting or paper trading simulator.">
 <link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="app.css"></head><body>
 <header>
-<h1>Training Trade</h1><button id="bApp">Скачати програму</button>
+<button id="home" title="Усі сесії, угоди, аналітика, журнал"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h9"/></svg><b>Training Trade</b></button><button id="bApp">Скачати програму</button>
 <select id="sym" aria-label="Інструмент"></select><button id="bData">Дані</button><span class="vr"></span>
 <div id="tfs" role="group" aria-label="Таймфрейм"></div><span class="vr"></span>
-<button id="bHours">Години</button><button id="bLook">Вигляд</button><button id="bInd">Індикатори</button><button id="bTwo" aria-pressed="false">Два графіки</button><span class="sp"></span>
-<button class="ic" id="bSet" title="Рахунок" aria-label="Рахунок"></button><button class="ic" id="bUpd" title="Оновлення" aria-label="Оновлення" hidden></button><button class="ic" id="bKeys" title="Клавіші" aria-label="Клавіші"></button><button id="install" hidden>Встановити</button><button id="panel">Угоди</button><claude-share></claude-share>
+<button class="ic" id="bHours" title="Сесії банків і години" aria-label="Сесії банків і години"><svg class="i" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.500 2"/></svg></button><button class="ic" id="bNews" title="Новини" aria-label="Новини"><svg class="i" viewBox="0 0 20 20"><path d="M3 4.500h11v11H4.500A1.500 1.500 0 0 1 3 14zM14 8h3v6a1.500 1.500 0 0 1-3 0M5.500 7.500h6M5.500 10h6M5.500 12.500h3.500"/></svg></button><button class="ic" id="bLook" title="Вигляд" aria-label="Вигляд"><svg class="i" viewBox="0 0 20 20"><path d="M10 3a7 7 0 1 0 0 14c1.500 0 1.500-1.300.8-2-.8-.9-.3-2 .9-2H14a3 3 0 0 0 3-3c0-4-3-7-7-7z"/><path d="M6.500 9h.01M9 6h.01M12.700 6.700h.01" stroke-width="2.400"/></svg></button><button class="ic" id="bInd" title="Індикатори" aria-label="Індикатори"><svg class="i" viewBox="0 0 20 20"><path d="M3 14l4-5 3.500 3L17 5M3 17h14"/></svg></button><button class="ic" id="bTwo" aria-pressed="false" title="Два графіки" aria-label="Два графіки"><svg class="i" viewBox="0 0 20 20"><path d="M3 4h14v12H3zM10 4v12"/></svg></button><span class="sp"></span>
+<button id="order">+ Ордер</button><button class="ic" id="bSet" title="Сесія: рахунок і період" aria-label="Сесія: рахунок і період"></button><button class="ic" id="bUpd" title="Оновлення" aria-label="Оновлення" hidden></button><button class="ic" id="bKeys" title="Клавіші" aria-label="Клавіші"></button><button id="install" hidden>Встановити</button><button id="panel">Угоди</button><claude-share></claude-share>
 </header>
 <main id="main"><nav id="rail" class="glass lens" aria-label="Малювання"></nav><div id="sel" class="glass lens" role="toolbar" aria-label="Стиль фігури" hidden></div><div id="toast" class="glass lens" role="status" hidden></div></main>
 <aside>
-<div class="tabs"><button data-tab="trade" aria-pressed="true">Угода</button><button data-tab="stats" aria-pressed="false">Журнал</button></div>
+<div class="tabs"><button data-tab="trade" aria-pressed="true">Угода</button><button data-tab="stats" aria-pressed="false">Результат</button></div>
 <div class="pane" id="trade">
-<div class="acc"><div><small>Капітал</small><b id="equity"></b></div><small id="float"></small></div>
+<button id="period" title="Змінити сесію"><span><b id="sname"></b><small id="speriod"></small></span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 13.500L13.500 5l2 2L7 15.500l-2.800.8z"/></svg></button><div class="acc"><div><small>Капітал</small><b id="equity"></b></div><small id="float"></small></div>
 <div class="two2"><button class="buy" id="buy" aria-pressed="false">Купити</button><button class="sell" id="sell" aria-pressed="false">Продати</button></div>
 <div id="ticket" hidden>
-<div class="seg" id="otype"><button data-v="market">Ринок</button><button data-v="limit">Ліміт</button><button data-v="stop">Стоп</button></div>
+<div class="est" id="oest"></div><div class="seg" id="otype"><button data-v="auto" title="Програма сама вибере ринок, ліміт або стоп">Авто</button><button data-v="market">Ринок</button><button data-v="limit">Ліміт</button><button data-v="stop">Стоп</button></div>
 <label class="f" id="priceF" style="margin-bottom:10px">Ціна входу<input id="oPrice" inputmode="decimal"></label>
-<div class="two2"><label class="f">Стоп-лос<input id="oSL" inputmode="decimal"></label><label class="f">Тейк-профіт<input id="oTP" inputmode="decimal"></label></div>
-<div class="two2"><label class="f">Розмір за<select id="oMode"><option value="risk">ризиком, %</option><option value="qty">кількістю</option></select></label><label class="f">Значення<input id="oVal" inputmode="decimal"></label></div>
+<div class="two2"><div class="f"><label class="sw2"><input type="checkbox" id="useSL"> Стоп-лос</label><input id="oSL" inputmode="decimal" aria-label="Ціна стоп-лоса"></div><div class="f"><label class="sw2"><input type="checkbox" id="useTP"> Тейк-профіт</label><input id="oTP" inputmode="decimal" aria-label="Ціна тейк-профіту"></div></div><small>Ризик від рахунку</small><div class="seg" id="risks" style="margin-top:3px"><button data-r="0.5">0.5%</button><button data-r="1">1%</button><button data-r="2">2%</button><button data-r="3">3%</button><button data-r="5">5%</button></div><div class="seg" id="from"><button data-v="start">Від початкового</button><button data-v="cur">Від поточного</button></div>
+<div class="two2"><label class="f">Розмір за<select id="oMode"><option value="risk">ризиком, %</option><option value="qty">лотами</option></select></label><label class="f">Значення<input id="oVal" inputmode="decimal"></label></div>
 <dl class="sum" id="osum"></dl><p class="err" id="oerr" hidden></p><button class="go" id="submit"></button></div>
 <h2>Відкриті та відкладені</h2><div id="pos"></div></div>
 <div class="pane" id="stats" hidden></div>
 </aside>
 <footer>
 <div><button class="ic" id="cut" title="Обрати старт на графіку (C)" aria-pressed="false"></button><button class="ic" id="rand" title="Випадкове місце (R)"></button><button class="ic" id="back" title="Крок назад (←)"></button><button class="ic" id="play" title="Грати або пауза (пробіл)"></button><button class="ic" id="fwd" title="Крок уперед (→)"></button>
-<select id="stepsz" aria-label="Розмір кроку"></select><label id="speedw" style="display:flex;align-items:center;gap:6px">Темп<input type="range" id="speed" min="0" max="6" step="1" aria-label="Швидкість"><span id="spv"></span></label></div>
+<label class="stp">Крок<select id="stepsz" aria-label="Розмір кроку"></select></label><button id="smooth" aria-pressed="false" title="Плавно: свічка росте на очах">Плавно</button><label id="speedw" style="display:flex;align-items:center;gap:6px">Темп<input type="range" id="speed" min="0" max="8" step="1" aria-label="Швидкість"><span id="spv"></span></label></div>
 <div id="scrubw"><input type="range" id="scrub" aria-label="Позиція в історії" min="0" step="1"></div>
-<div id="clock"><select id="zone" aria-label="Часовий пояс"></select><button id="date" title="Перейти до дати" style="font-weight:600"></button></div>
+<div id="jumps" role="group" aria-label="Перейти"><button id="jDay" title="До наступного дня (1)">День ›</button><button id="jSes" title="До наступної сесії (2)">Сесія ›</button><button id="jNews" title="До наступної новини (3)">Новина ›</button></div><div id="clock"><select id="zone" aria-label="Часовий пояс"></select><button id="date" title="Перейти до дати" style="font-weight:600"></button></div>
 </footer>
+<section id="shell" hidden></section>
 <dialog id="dlg"></dialog><input type="file" id="file" multiple accept=".csv,.txt,.tsv" hidden>
-<script src="data/index.js"></script><script src="core.js"></script><script src="glass.js"></script><script src="style.js"></script><script src="chart.js"></script><script src="edit.js"></script><script src="app.js"></script>
+<script src="data/index.js"></script><script src="core.js"></script><script src="util.js"></script><script src="glass.js"></script><script src="style.js"></script><script src="chart.js"></script><script src="edit.js"></script><script src="app.js"></script><script src="shell.js"></script>
 </body></html>

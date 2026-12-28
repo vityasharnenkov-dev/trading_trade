@@ -178,7 +178,7 @@ func TestTopUp(t *testing.T) {
 	if len(got) != 2 || got["EURUSD"] != 2 || got["XAUUSD"] != 1 {
 		t.Fatal(got)
 	}
-	q.Stop()
+	settle(q)
 }
 
 func TestAutoFill(t *testing.T) {
@@ -193,8 +193,7 @@ func TestAutoFill(t *testing.T) {
 	if n := len(q.State()["jobs"].([]Job)); n != len(symbols) {
 		t.Fatal("перший запуск має сам поставити все в чергу", n)
 	}
-	q.Stop()
-	time.Sleep(50 * time.Millisecond)
+	settle(q)
 	before := len(q.State()["jobs"].([]Job))
 	q.TopUp(time.Now().UTC().Add(5 * time.Minute))
 	if n := len(q.State()["jobs"].([]Job)); n != before {
@@ -247,5 +246,19 @@ func TestTodayFromTicks(t *testing.T) {
 	}(), say)
 	if err != nil || len(x) != 3 || len(hits) != 4 || !strings.HasSuffix(hits[0], "/2026/11/23/11h_ticks.bi5") {
 		t.Fatal(err, len(x), hits)
+	}
+}
+
+// settle зупиняє чергу й чекає, поки робітники допишуть файли.
+func settle(q *Queue) {
+	q.Stop()
+	for range 200 {
+		q.mu.Lock()
+		n := len(q.cancel)
+		q.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

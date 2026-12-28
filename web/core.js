@@ -69,15 +69,22 @@ const Core = (() => {
 
   // Те, що видно на момент cur: закриті бари + недобудований останній.
   // Масиви спільні з a й довші за n: усе, що далі за n − 1, — майбутнє, читати його не можна.
-  function view(d, a, cur) {
-    if (a.w && a.cur === cur) return a.w;
-    unpatch(a);
-    const k = lastLE(a.s, cur), i0 = a.s[k];
+  // f від 0 до 1 — частка наступної базової свічки, яка саме малюється в плавному режимі
+  function view(d, a, cur, f = 0) {
+    if (a.w && a.cur === cur && a.f === f) return a.w;
+    unpatch(a); if (cur + 1 >= d.n) f = 0;
+    let k = lastLE(a.s, cur), i0 = a.s[k]; const q = f ? forming(d, cur + 1, f) : null, next = q && a.s[k + 1] === cur + 1; if (next) { k++; i0 = cur + 1; }
     let h = -Infinity, l = Infinity, v = 0;
     for (let i = i0; i <= cur; i++) { if (d.h[i] > h) h = d.h[i]; if (d.l[i] < l) l = d.l[i]; v += d.v[i]; }
-    a.k = k; a.cur = cur; a.live = { h, l, c: d.c[cur], v };
+    if (q) { h = Math.max(h, q.h); l = Math.min(l, q.l); v += d.v[cur + 1] * f; }
+    a.k = k; a.cur = cur; a.f = f; a.live = { h, l, c: q ? q.c : d.c[cur], v };
     patch(a);
     return a.w = { n: k + 1, k, a, t: a.t, o: a.o, h: a.h, l: a.l, c: a.c, v: a.v };
+  }
+  // шлях ціни всередині свічки: до ближчого краю, до дальшого, до закриття
+  function forming(d, i, f) {
+    const o = d.o[i], c = d.c[i], P = c >= o ? [o, d.l[i], d.h[i], c] : [o, d.h[i], d.l[i], c], L = [0, 1, 2].map(j => Math.abs(P[j + 1] - P[j])), T = L[0] + L[1] + L[2] || 1; let x = f * T, j = 0; while (j < 2 && x > L[j]) x -= L[j++];
+    const p = L[j] ? P[j] + (P[j + 1] - P[j]) * Math.min(1, x / L[j]) : P[j + 1], S = [...P.slice(0, j + 1), p]; return { c: p, h: Math.max(...S), l: Math.min(...S) };
   }
   function patch(a) { a.keep = {}; for (const f in a.live) { a.keep[f] = a[f][a.k]; a[f][a.k] = a.live[f]; } }
   function unpatch(a) { if (a.keep) for (const f in a.keep) a[f][a.k] = a.keep[f]; a.keep = null; for (const [arr, i, x] of a.fix || []) arr[i] = x; a.fix = []; a.done = {}; }
@@ -153,7 +160,7 @@ const Core = (() => {
   const usdBase = s => /^USD[A-Z]{3}$/.test(s.replace(/[^A-Z]/gi, '').toUpperCase());
   function pnl(o, price, cfg) {
     const raw = (((price - o.entry) * o.side - (cfg.spread || 0)) * o.qty - (price + o.entry) * o.qty * (cfg.fee || 0) / 100) * (cfg.rate ? cfg.rate(o.tX) : 1);
-    return cfg.usdBase ? raw / price : raw;
+    return (cfg.usdBase ? raw / price : raw) - (cfg.comm || 0) * o.qty * 2;
   }
   const riskOf = (entry, sl, qty, cfg, t) => Math.abs(entry - sl) * qty * (cfg.rate ? cfg.rate(t) : 1) / (cfg.usdBase ? sl : 1);
   function stats(orders, cfg) {
@@ -214,6 +221,6 @@ const Core = (() => {
   function merge(list) { // кілька файлів одного інструмента
     const rows = []; for (const d of list) for (let i = 0; i < d.n; i++) rows.push([d.t[i], d.o[i], d.h[i], d.l[i], d.c[i], d.v[i]]); return fromRows(rows, Math.max(...list.map(d => d.prec)));
   }
-  return { merge, append, MIN, DAY, MONTH, TFS, fromRows, fromBin, nyShift, indicator, unpack, bucket, aggregate, lastLE, view, sma, ema, bb, rsi, macd, vwap, atr, step, rewind, close, pnl, riskOf, stats, isOpen, isPending, isClosed, usdBase, parseCSV, parseTime };
+  return { merge, append, forming, MIN, DAY, MONTH, TFS, fromRows, fromBin, nyShift, indicator, unpack, bucket, aggregate, lastLE, view, sma, ema, bb, rsi, macd, vwap, atr, step, rewind, close, pnl, riskOf, stats, isOpen, isPending, isClosed, usdBase, parseCSV, parseTime };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

@@ -98,7 +98,7 @@ func running(url string) string {
 
 var localHost = regexp.MustCompile(`^(localhost|127\.0\.0\.1)(:\d+)?$`)
 
-func handler(q *Queue, seen *atomic.Int64, up *Updater) http.Handler {
+func handler(q *Queue, seen *atomic.Int64, up *Updater, acc *Accounts, news *News) http.Handler {
 	mux := http.NewServeMux()
 	reply := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -114,6 +114,10 @@ func handler(q *Queue, seen *atomic.Int64, up *Updater) http.Handler {
 			f(w, r)
 		}
 	}
+	// open: лише для того, хто увійшов
+	open := func(f http.HandlerFunc) http.HandlerFunc {
+		return acc.need(func(w http.ResponseWriter, r *http.Request, _ *session) { f(w, r) })
+	}
 	state := func() any {
 		b, _ := json.Marshal(q.State())
 		m := map[string]any{}
@@ -121,13 +125,24 @@ func handler(q *Queue, seen *atomic.Int64, up *Updater) http.Handler {
 		m["update"] = up.State()
 		return m
 	}
-	mux.HandleFunc("/api/update", post(func(w http.ResponseWriter, r *http.Request) { up.Check(); reply(w, up.State()) }))
+	mux.HandleFunc("/api/update", post(open(func(w http.ResponseWriter, r *http.Request) { up.Check(); reply(w, up.State()) })))
 	mux.HandleFunc("/api/healthy", post(func(w http.ResponseWriter, r *http.Request) { up.Healthy(); reply(w, true) }))
+	acc.routes(mux, post)
+	mux.HandleFunc("/api/news", open(func(w http.ResponseWriter, r *http.Request) {
+		a, e1 := strconv.ParseInt(r.FormValue("from"), 10, 64)
+		b, e2 := strconv.ParseInt(r.FormValue("to"), 10, 64)
+		if e1 != nil || e2 != nil {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		m, _ := strconv.Atoi(r.FormValue("min"))
+		reply(w, news.Between(a, b, m))
+	}))
 	mux.HandleFunc("/api/ping", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]string{"app": appID, "version": version})
+		reply(w, map[string]any{"app": appID, "version": version, "build": up.now().Build})
 	})
-	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) { reply(w, state()) })
-	mux.HandleFunc("/api/bars", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/state", open(func(w http.ResponseWriter, r *http.Request) { reply(w, state()) }))
+	mux.HandleFunc("/api/bars", open(func(w http.ResponseWriter, r *http.Request) {
 		s, ok := symbols[r.FormValue("sym")]
 		years, err := strconv.Atoi(r.FormValue("years"))
 		if !ok || err != nil || years < 1 || years > 20 {
@@ -141,16 +156,16 @@ func handler(q *Queue, seen *atomic.Int64, up *Updater) http.Handler {
 			return
 		}
 		q.store.WriteBars(w, s.Name, years)
-	})
-	mux.HandleFunc("/api/fx", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("/api/fx", open(func(w http.ResponseWriter, r *http.Request) {
 		s, ok := symbols[r.FormValue("sym")]
 		if !ok {
 			http.Error(w, "bad request", 400)
 			return
 		}
 		reply(w, q.store.ReadFX(s))
-	})
-	mux.HandleFunc("/api/load", post(func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("/api/load", post(open(func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
 			Syms  []string
 			Years int
@@ -167,8 +182,8 @@ func handler(q *Queue, seen *atomic.Int64, up *Updater) http.Handler {
 		}
 		q.Add(b.Syms, b.Years)
 		reply(w, state())
-	}))
-	mux.HandleFunc("/api/stop", post(func(w http.ResponseWriter, r *http.Request) { q.Stop(); reply(w, state()) }))
+	})))
+	mux.HandleFunc("/api/stop", post(open(func(w http.ResponseWriter, r *http.Request) { q.Stop(); reply(w, state()) })))
 	mux.Handle("/data/", http.FileServer(http.FS(packs())))
 	mux.Handle("/", up)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +193,8 @@ func handler(q *Queue, seen *atomic.Int64, up *Updater) http.Handler {
 		}
 		seen.Store(time.Now().Unix())
 		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -229,7 +246,9 @@ func main() {
 	go openWindow(url)
 	up := NewUpdater(dir, ln)
 	go up.Loop()
-	err = http.Serve(ln, handler(q, &seen, up))
+	acc, news := NewAccounts(dir), NewNews(dir)
+	go news.Loop()
+	err = http.Serve(ln, handler(q, &seen, up, acc, news))
 	if up.restarting.Load() {
 		up.restart()
 	}

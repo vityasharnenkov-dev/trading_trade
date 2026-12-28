@@ -1,0 +1,11 @@
+// Міст між сторінкою журналу і зашифрованим сховищем акаунта. Налаштування журналу завантажуються до запуску сторінки.
+(function () {
+  const H = { 'X-Training-Trade': '1' }, B = '/journal/api/', subs = {}; let ver = 0; if (new URLSearchParams(location.search).get('t')) document.documentElement.style.colorScheme = new URLSearchParams(location.search).get('t');
+  const snap = d => ({ exists: !!d, data: () => d || {} }), get = async c => { const r = await fetch(B + 'doc/' + c, { cache: 'no-store' }); if (!r.ok) throw { code: 'HTTP ' + r.status }; return r.json(); }, emit = async c => { const d = await get(c); for (const f of subs[c] || []) f(snap(d)); };
+  setInterval(async () => { try { const v = (await (await fetch(B + 'version', { cache: 'no-store' })).json()).v; if (v !== ver) { ver = v; Object.keys(subs).forEach(c => emit(c).catch(() => { })); } } catch { } }, 3000);
+  const db = { doc(p) { const c = String(p).split('/')[0]; return { async set(d) { const r = await fetch(B + 'doc/' + c, { method: 'PUT', headers: H, body: JSON.stringify(d) }); if (!r.ok) throw { code: 'HTTP ' + r.status }; ver = (await r.json()).v; setTimeout(() => emit(c), 0); }, onSnapshot(cb, er) { (subs[c] ??= []).push(cb); get(c).then(d => cb(snap(d)), e => er && er(e)); return () => { subs[c] = subs[c].filter(x => x !== cb); }; } }; } };
+  const assets = { async upload(f) { const d = new FormData(); d.append('file', f, f.name || 'screen.png'); const r = await fetch(B + 'upload', { method: 'POST', headers: H, body: d }); if (!r.ok) throw { code: 'HTTP ' + r.status }; return r.json(); } };
+  window.claude = { use: async n => n === 'db' ? db : n === 'assets' ? assets : null };
+  const DEF = { ck: ['Є план до входу, а не після', 'Вхід за напрямком старшого таймфрейму', 'Стоп стоїть там, де ідея скасована', 'Ціль дає щонайменше 1.5R', 'Ризик не більший за дозволений', 'Немає важливої новини поруч'], rrAt: null, kz: [], prf: [], prfTest: [], nar: [], ph: [], risk: {}, strat: [] };
+  (async () => { let c = {}; try { c = await get('cfg'); } catch { } window.JCFG = { ...DEF, ...c, risk: { idea: 1, day: 2, idea2: .5, day2: 1, guard: -4, stop: -6, tol: .2, note: '', ...c.risk } }; const s = document.createElement('script'); s.src = 'journal.js'; document.body.append(s); })();
+})();

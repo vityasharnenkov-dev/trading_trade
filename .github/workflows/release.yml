@@ -5,11 +5,17 @@ on:
     branches: [main]
 permissions:
   contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
-  build:
-    runs-on: macos-latest
+  check:
+    runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
+    outputs:
+      new: ${{ steps.v.outputs.new }}
+      v: ${{ steps.v.outputs.v }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -21,8 +27,21 @@ jobs:
         run: |
           v=v$(cat VERSION); echo "v=$v" >> "$GITHUB_OUTPUT"
           if gh release view "$v" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.v.outputs.new == 'true'
-        run: |
+
+  build:
+    needs: check
+    if: needs.check.outputs.new == 'true'
+    runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test ./...
+      - run: |
           go install github.com/akavel/rsrc@v0.10.2
           ./build.sh
           ditto -x -k dist/Training-Trade-Mac.zip "$RUNNER_TEMP/app"
@@ -31,8 +50,7 @@ jobs:
           TT_NOOPEN=1 TT_PORT=8799 TT_DATA="$RUNNER_TEMP/data" "$RUNNER_TEMP/app/Training Trade.app/Contents/MacOS/training-trade" &
           sleep 4
           curl -fsS http://localhost:8799/api/ping; curl -fsS http://localhost:8799/ | grep -q "Training Trade"; curl -fsS http://localhost:8799/data/index.js; kill $!
-      - if: steps.v.outputs.new == 'true'
-        run: gh release create "${{ steps.v.outputs.v }}" dist/* --title "Training Trade ${{ steps.v.outputs.v }}" --notes "Training-Trade-Mac.zip — для Mac, Training-Trade-Windows.zip — для Windows. Решта файлів потрібна для автооновлення."
+      - run: gh release create "${{ needs.check.outputs.v }}" dist/* --title "Training Trade ${{ needs.check.outputs.v }}" --notes "Training-Trade-Mac.zip — для Mac, Training-Trade-Windows.zip — для Windows. Решта файлів потрібна для автооновлення."
 
   # Установник для Windows: збирається з готового релізу, перевіряється встановленням і видаленням, додається до релізу.
   installer:
