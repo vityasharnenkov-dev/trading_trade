@@ -35,6 +35,10 @@ jobs:
           [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8799/api/state)" = 401 ] || { echo "дані відкриті без входу"; exit 1; }
           curl -fsS -H 'X-Training-Trade: 1' -d '{"Login":"тест"}' http://localhost:8799/api/request | grep -q TTR.
           taskkill //F //IM "Training Trade.exe"
+      - name: Тижневий файл новин Forex Factory
+        continue-on-error: true
+        run: |
+          curl -sS -A "Mozilla/5.0" -o w.json -w '%{http_code} %{size_download}\n' https://nfs.faireconomy.media/ff_calendar_thisweek.json; head -c 300 w.json
       - name: Самозаміна двигуна
         run: |
           D="$RUNNER_TEMP/eng"; H=$(printf 'e%.0s' $(seq 40)); mkdir -p "$D/a" "$D/gh/api/commits" "$D/gh/dl/v99.1" "$D/gh/raw/$H/web"

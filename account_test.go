@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -120,7 +121,7 @@ func TestAccounts(t *testing.T) {
 			if bytes.Contains(b, []byte("СЕКРЕТ")) || bytes.Contains(b, []byte("PNG")) || bytes.Contains(b, []byte("password-1")) || bytes.Contains(b, key.Seed()) {
 				t.Error("відкриті дані у", p)
 			}
-			if i.Mode().Perm() != 0o600 {
+			if runtime.GOOS != "windows" && i.Mode().Perm() != 0o600 {
 				t.Error("права", p, i.Mode())
 			}
 		}
