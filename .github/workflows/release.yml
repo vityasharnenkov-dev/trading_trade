@@ -77,3 +77,34 @@ jobs:
           if (Test-Path $exe) { throw 'програма не видалилась' }; if (!(Test-Path "$h\keep.txt")) { throw 'історія зникла' }; 'видалено, історія на місці'
       - if: steps.v.outputs.new == 'true'
         run: gh release upload "v${{ steps.v.outputs.v }}" dist/Training-Trade-Setup.exe
+
+  # Установник для Mac: те саме на macOS.
+  mac-installer:
+    needs: build
+    runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: v
+        run: |
+          v=$(cat VERSION); echo "v=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" --json assets -q '.assets[].name' | grep -qx Training-Trade-Mac.pkg; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Збірка
+        if: steps.v.outputs.new == 'true'
+        run: |
+          mkdir dist; gh release download "v${{ steps.v.outputs.v }}" -p Training-Trade-Mac.zip -p SHA256SUMS -D dist
+          (cd dist && grep Training-Trade-Mac.zip SHA256SUMS | shasum -a 256 -c -); ditto -x -k dist/Training-Trade-Mac.zip dist/app
+          packaging/mac/build.sh dist/app "${{ steps.v.outputs.v }}" dist/Training-Trade-Mac.pkg; ls -la dist
+      - name: Встановлення поверх запущеної програми
+        if: steps.v.outputs.new == 'true'
+        run: |
+          export TT_NOOPEN=1 TT_PORT=8799 TT_DATA="$RUNNER_TEMP/data"; A="/Applications/Training Trade.app"
+          sudo installer -pkg dist/Training-Trade-Mac.pkg -target /
+          codesign --verify --deep --strict "$A"; ls -ld "$A"
+          "$A/Contents/MacOS/training-trade" & sleep 4; curl -fsS http://localhost:8799/api/ping
+          sudo installer -pkg dist/Training-Trade-Mac.pkg -target /
+          if curl -fsS http://localhost:8799/api/ping; then echo "стара програма лишилась працювати"; exit 1; fi
+          "$A/Contents/MacOS/training-trade" & sleep 4; curl -fsS http://localhost:8799/api/ping; pkill -x training-trade
+      - if: steps.v.outputs.new == 'true'
+        run: gh release upload "v${{ steps.v.outputs.v }}" dist/Training-Trade-Mac.pkg

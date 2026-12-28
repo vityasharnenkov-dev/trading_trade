@@ -1,0 +1,5 @@
+#!/bin/bash
+# відкриває програму від імені користувача, а не адміністратора
+U=$(stat -f %Su /dev/console)
+if [ -n "$U" ] && [ "$U" != root ] && [ "$U" != loginwindow ] && [ -z "$COMMAND_LINE_INSTALL" ]; then launchctl asuser "$(id -u "$U")" sudo -u "$U" open "/Applications/Training Trade.app"; fi
+exit 0
