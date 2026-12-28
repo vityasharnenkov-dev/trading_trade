@@ -41,6 +41,9 @@ const Core = (() => {
     return d;
   }
 
+  // дописати нові свічки в кінець
+  function append(d, x) { const r = { ...d, n: d.n + x.n }; for (const k of 'tohlcv') { r[k] = new Float64Array(r.n); r[k].set(d[k]); r[k].set(x[k], d.n); } return r; }
+
   // Зсув, з яким день починається о 17:00 за Нью-Йорком (як у форекс-брокерів), з урахуванням літнього часу США
   const dst = {};
   function nyShift(t) {
@@ -211,6 +214,6 @@ const Core = (() => {
   function merge(list) { // кілька файлів одного інструмента
     const rows = []; for (const d of list) for (let i = 0; i < d.n; i++) rows.push([d.t[i], d.o[i], d.h[i], d.l[i], d.c[i], d.v[i]]); return fromRows(rows, Math.max(...list.map(d => d.prec)));
   }
-  return { merge, MIN, DAY, MONTH, TFS, fromRows, fromBin, nyShift, indicator, unpack, bucket, aggregate, lastLE, view, sma, ema, bb, rsi, macd, vwap, atr, step, rewind, close, pnl, riskOf, stats, isOpen, isPending, isClosed, usdBase, parseCSV, parseTime };
+  return { merge, append, MIN, DAY, MONTH, TFS, fromRows, fromBin, nyShift, indicator, unpack, bucket, aggregate, lastLE, view, sma, ema, bb, rsi, macd, vwap, atr, step, rewind, close, pnl, riskOf, stats, isOpen, isPending, isClosed, usdBase, parseCSV, parseTime };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

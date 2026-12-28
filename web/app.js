@@ -19,7 +19,7 @@
   let S = {}; try { S = JSON.parse(localStorage.getItem(LS)) || {}; } catch { }
   if (!S.sessions) try { const o = JSON.parse(localStorage.getItem('vidmotka:v1')); S.sets = o.sets; S.sessions = Object.fromEntries(Object.entries(o.sessions).filter(([k]) => k === 'BTCUSDT' || k.startsWith('csv:'))); for (const x of Object.values(S.sessions)) for (const d of x.drawings) if (d.type === 'measure') d.type = 'prange'; } catch { } // дані попередньої версії
   S.sessions ??= {}; S.active ??= 'EURUSD';
-  S.prefs = { theme: 'graphite', glass: true, hide: false, magnet: true, grid: false, two: false, tf2: 240, zone: 'Europe/Kiev', day: 'utc', years: 5, speed: 2, step: 'tf', col: LOOK['Сірий'], ...S.prefs };
+  S.prefs = { theme: 'graphite', glass: true, hide: false, magnet: true, grid: false, two: false, tf2: 240, zone: 'Europe/Kiev', day: 'utc', years: 10, speed: 2, step: 'tf', col: LOOK['Сірий'], ...S.prefs };
   if (S.prefs.col.bg === '#6d6d6d' && S.prefs.col.draw === '#ffffff' && !S.v2) S.prefs.col = { ...S.prefs.col, draw: LOOK['Сірий'].draw }; S.v2 = 1; // лінії стали темними
   S.prefs.hours ??= [['Азія', 120, 540, '#8fd0ff'], ['Лондон', 600, 1110, '#ffe600'], ['Нью-Йорк', 930, 1380, '#ff9d7a'], ['Свої години', 960, 1080, '#ffffff']].map(([n, a, b, c]) => ({ n, a, b, c, on: false }));
   S.prefs.ind = { ...S.prefs.ind }; S.prefs.len = { ...Object.fromEntries(IND.filter(x => x[2]).map(x => [x[0], x[2]])), ...S.prefs.len };
@@ -259,7 +259,7 @@
   }
   const ui0 = () => { if (D) ui(); };
   let opening = 0; async function open(id) {
-    pause(); flush(); const my = ++opening; if (!sets[id]) id = 'EURUSD'; if (!ready(id)) { ui0(); return prog ? dataDlg(id) : toast(`${ALL[id]}: історію завантажує програма на комп’ютері.`, 'Скачати', getApp); } $('date').textContent = 'Завантажую…'; let d; try { d = await get(id); if (!d?.n) throw Error('Для цього інструмента ще немає даних.'); } catch (e) { toast(e.message); if (D) { ui(); tick(1); } else $('date').textContent = ''; return; } if (my !== opening) return;
+    pause(); flush(); const my = ++opening; if (!sets[id]) id = 'EURUSD'; if (!ready(id)) { ui0(); return prog ? (D && (prog.jobs.some(j => j.sym === id && j.state !== 'error') ? toast(`${ALL[id]} ще завантажується.`) : dataDlg(id))) : toast(`${ALL[id]}: історію завантажує програма на комп’ютері.`, 'Скачати', getApp); } $('date').textContent = 'Завантажую…'; let d; try { d = await get(id); if (!d?.n) throw Error('Для цього інструмента ще немає даних.'); } catch (e) { toast(e.message); if (D) { ui(); tick(1); } else $('date').textContent = ''; return; } if (my !== opening) return;
     D = d; cache = {}; S.active = id; sel = null; draft = null; undoS = []; redoS = []; ed.show(null); app.hoverT = app.hov = null;
     ses = S.sessions[id] ??= { t: Core.bucket(d.t[Math.floor(d.n * .55)], Math.max(60, d.base)) - d.base * Core.MIN, tf: Math.max(60, d.base), trades: [], drawings: [], balance: 10000, fee: 0, spread: 0 };
     if (ses.tf < d.base || ses.tf % d.base) ses.tf = d.base; cur = Math.max(0, Core.lastLE(d.t, ses.t)); seq = Math.max(0, ...ses.trades.map(o => o.seq || 0)) + 1;
@@ -270,18 +270,24 @@
   const STATE = { wait: 'у черзі', run: 'завантажується', done: 'готово', error: '' };
   function jobs() {
     const e = $('jobs'); if (!e || !prog) return; const busy = prog.jobs.some(j => j.state === 'run' || j.state === 'wait'); $('jStop').hidden = !busy;
-    e.innerHTML = prog.jobs.map(j => `<div class="row"><div><b>${esc(ALL[j.sym])}</b><span>${j.state === 'run' ? Math.floor(j.done / j.total * 100) + '%' : STATE[j.state]}</span></div><progress max="${+j.total}" value="${+j.done}"></progress><div><small>${esc(j.note || (j.done ? `є ${+j.done} міс. із ${+j.total}${j.phase && j.state !== 'done' ? ', лишилося докачати дрібне' : ''}` : ''))}</small>${j.done ? `<button data-open="${esc(j.sym)}">Відкрити</button>` : ''}</div></div>`).join('');
+    e.innerHTML = prog.jobs.map(j => `<div class="row"><div><b>${esc(ALL[j.sym])}</b><span>${j.live && j.state !== 'error' ? 'оновлюється' : j.state === 'run' ? Math.floor(j.done / j.total * 100) + '%' : STATE[j.state]}</span></div><progress max="${+j.total}" value="${+j.done}"></progress><div><small>${esc(j.note || (j.done ? `є ${+j.done} міс. із ${+j.total}${j.phase && j.state !== 'done' ? ', лишилося докачати дрібне' : ''}` : ''))}</small>${j.done ? `<button data-open="${esc(j.sym)}">Відкрити</button>` : ''}</div></div>`).join('');
     e.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { $('dlg').close(); open(b.dataset.open); });
   }
-  // Нові місяці самі додаються у відкритий графік, щойно він вільний: без паузи в реплеї чи незавершеного ордера.
   let shown = {}, stale = false;
+  // нові свічки доповнюють відкритий графік: позиція в часі, вигляд, малюнки й угоди лишаються на місці
+  async function grow(id, full) {
+    const my = opening; let d; try { if (full) d = await get(id); else { const r = await api(`bars?sym=${id}&years=${P.years}&after=${D.t[D.n - 1] / 1000}`), v = +r.headers.get('X-Div'), x = Core.fromBin(await r.arrayBuffer(), v, D.prec, 1); if (x.n) d = Core.append(D, x); } } catch { return; }
+    if (!d?.n || my !== opening || !ses) return; const edge = cur === D.n - 1, t = D.t[cur]; for (const c of charts) c.keep(); D = d; cache = {}; cur = Math.max(0, Core.lastLE(D.t, t)); $('scrub').max = D.n - 1;
+    if (edge && cur < D.n - 1) { for (const c of charts) c.hold = null; advance(D.n - 1); toast(`Нові свічки, до ${when(D.t[D.n - 1])}.`); } ui(); tick(1);
+  }
   async function sync() {
     let p; try { p = await (await api('state')).json(); } catch { return; }
-    const had = prog.have, was = prog.rev || {}, now = p.rev || p.have, grew = Object.keys(p.have).filter(k => now[k] !== was[k] || p.have[k] !== had[k]); prog = p; jobs(); if (grew.length) ui0();
+    const had = prog.have, old0 = prog.old || {}, was = prog.rev || {}, now = p.rev || p.have, grew = Object.keys(p.have).filter(k => now[k] !== was[k] || p.have[k] !== had[k]); prog = p; jobs(); if (grew.length) ui0();
     upd = p.update || {}; if (upd.build && upd.build !== BUILD) refresh(); if ($('uSt')) $('uSt').textContent = updText();
-    const act = p.jobs.filter(j => j.state === 'run' || j.state === 'wait'); const busy = act.length > 0; const sum = k => p.jobs.reduce((a, j) => a + j[k], 0);
-    $('bData').textContent = busy ? `Дані ↓ ${Math.floor(sum('done') / sum('total') * 100)}%` : 'Дані'; if (grew.includes(S.active)) stale = true;
-    const run = p.jobs.find(j => j.sym === S.active && (j.state === 'run' || j.state === 'wait' && j.phase)); if (!D && grew.length) { stale = false; return open(grew[0]); } if (stale && !run && !playing && !draft && !tool && !charts.some(c => c.act)) { stale = false; await open(S.active); toast('Додано нову історію.'); return; }
+    const act = p.jobs.filter(j => (j.state === 'run' || j.state === 'wait') && !j.live), busy = act.length > 0, sum = k => p.jobs.reduce((a, j) => a + j[k], 0);
+    $('bData').textContent = busy ? `Дані ↓ ${Math.floor(sum('done') / sum('total') * 100)}%` : 'Дані'; const k = S.active;
+    if (!D && grew.length) return open(p.have[k] ? k : grew[0]); if (grew.includes(k)) stale = stale === 'full' || !p.old || !D || p.old[k] !== old0[k] ? 'full' : 'tail';
+    if (stale && !p.jobs.some(j => j.sym === k && !j.live && (j.state === 'run' || j.state === 'wait')) && !charts.some(c => c.act)) { const full = stale === 'full'; stale = false; await grow(k, full); }
     const fresh = grew.find(k => !had[k] && k !== S.active && !shown[k]); if (fresh) { shown[fresh] = 1; toast(`${ALL[fresh]}: історія вже є.`, 'Відкрити', () => open(fresh)); }
   }
   // ── оновлення з GitHub: програма сама бере нову версію, сторінка перезавантажується, коли нічого не перерве
@@ -292,7 +298,7 @@
   $('bUpd').onclick = () => { dialog('Оновлення', `<p>Програма сама перевіряє GitHub кожні дві хвилини, поки відкрита. Угоди, малюнки й історія зберігаються окремо, оновлення їх не чіпає.</p><p id="uSt"></p><button class="go" id="uGo">Перевірити зараз</button>`); $('uSt').textContent = updText(); $('uGo').onclick = () => { $('uSt').textContent = 'Перевіряю…'; api('update', {}).then(sync).catch(e => $('uSt').textContent = e.message); }; };
   function dataDlg(id) {
     const own = Object.entries(S.sets || {});
-    dialog('Дані', (prog ? `<b>Хвилинна історія</b><p>Качати треба один раз: далі програма сама додає нові дні. Джерела: HistData і Dukascopy. Вікно можна закрити, свічки самі додадуться на графік.</p><div class="two2"><label class="f">Інструмент<select id="lS"><option value="*">Усі 11</option>${Object.entries(ALL).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label><label class="f">Років<select id="lY">${[1, 2, 3, 5, 7, 10].map(y => `<option ${y === P.years ? 'selected' : ''}>${y}</option>`).join('')}</select></label></div><button class="go" id="lGo">Завантажити</button><div id="jobs" style="margin-top:12px"></div><button id="jStop" class="err" hidden>Зупинити</button>` : `<p>Тут вбудовано EUR/USD, свічки від 5 хвилин. Решту інструментів, хвилинні свічки й історію до 10 років завантажує програма на комп’ютері.</p><button class="go" id="lApp">Скачати програму</button>`) +
+    dialog('Дані', (prog ? `<b>Хвилинна історія</b><p>Усе качається саме, поки програма відкрита: спершу 10 років історії, далі свіжі свічки щогодини. Тут можна завантажити щось повторно або за інший термін. Джерела: HistData і Dukascopy.</p><div class="two2"><label class="f">Інструмент<select id="lS"><option value="*">Усі 11</option>${Object.entries(ALL).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label><label class="f">Років<select id="lY">${[1, 2, 3, 5, 7, 10].map(y => `<option ${y === P.years ? 'selected' : ''}>${y}</option>`).join('')}</select></label></div><button class="go" id="lGo">Завантажити</button><div id="jobs" style="margin-top:12px"></div><button id="jStop" class="err" hidden>Зупинити</button>` : `<p>Тут вбудовано EUR/USD, свічки від 5 хвилин. Решту інструментів, хвилинні свічки й історію до 10 років завантажує програма на комп’ютері.</p><button class="go" id="lApp">Скачати програму</button>`) +
       `<h2>Свій файл CSV</h2><p>Експорт із MT4, MT5, HistData, Dukascopy, TradingView. Можна обрати кілька файлів одного інструмента.</p><div class="two2"><label class="f">Назва<input id="cN" placeholder="GBPJPY" maxlength="24"></label><label class="f">Зсув до UTC, год<input id="cZ" inputmode="decimal" value="0"></label></div><button id="cGo" style="border:1px solid var(--line)">Обрати файли</button>` +
       (own.length ? '<h2>Ваші файли</h2>' + own.map(([k, n]) => `<div class="row"><div><span>${esc(n)}</span><button data-del="${esc(k)}">Видалити</button></div></div>`).join('') : ''));
     $('cGo').onclick = () => $('file').click(); $('dlg').querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { const k = b.dataset.del; try { await db('readwrite', s => s.delete(k)); } catch { } delete S.sets[k]; delete sets[k]; $('dlg').close(); if (S.active === k) await open('EURUSD'); delete S.sessions[k]; ui(); save(); toast('Набір видалено.'); });
@@ -314,6 +320,6 @@
   (async () => {
     if (!hosted && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) { try { const r = await fetch('/api/state'); if (r.ok) prog = await r.json(); } catch { } }
     $('bApp').hidden = !!prog; $('bUpd').hidden = !prog; if (prog) { if (sessionStorage.updated) { delete sessionStorage.updated; setTimeout(() => toast('Програму оновлено.'), 900); } let on = false; const tickSync = async () => { if (on) return; on = true; try { await sync(); } finally { on = false; } }; setInterval(tickSync, 1500); tickSync(); } // тримає програму активною, поки вікно відкрите
-    if (!sets[S.active] || !ready(S.active)) S.active = ['EURUSD', ...Object.keys(ALL)].find(k => prog?.have[k]) || 'EURUSD'; await open(S.active); if (prog) api('healthy', {}).catch(() => { }); if (prog && !Object.keys(prog.have).length && !prog.jobs.length) dataDlg('*');
+    if (!sets[S.active] || !ready(S.active)) S.active = ['EURUSD', ...Object.keys(ALL)].find(k => prog?.have[k]) || 'EURUSD'; await open(S.active); if (prog) api('healthy', {}).catch(() => { }); if (prog && !Object.keys(prog.have).length) toast('Історія завантажується сама. Перший графік зʼявиться за кілька секунд.');
   })();
 }

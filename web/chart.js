@@ -25,10 +25,12 @@ class Chart {
     const following = this.right != null && this.right >= last - 1;
     this.a = this.app.agg(this.tf); this.w = Core.view(d, this.a, cur); this.d = d; this.key = key; this.vtf = this.tf; 
     const now = this.w.n - 1;
+    if (this.hold != null) { this.right = now + this.hold; this.hold = null; return; } // дані доповнено: вигляд не зсувається
     if (fresh || this.right == null) { this.right = now + 10; this.auto = true; }
     else if (following && now !== last) { if (Math.abs(now - last) > 200) this.right = now + 10; else this.right += now - last; }
     else if (this.right - this.count() > now) this.right = now + 10;
   }
+  keep() { if (this.w && this.right != null) this.hold = this.right - (this.w.n - 1); }
   ind(name, warm, f) { return Core.indicator(this.w, name, warm, f); }
   count() { return this.pw / this.bw; }
   goto(t) { this.sync(); this.right = Core.lastLE(this.w.t, t, this.w.n) + this.count() * .4; this.auto = true; this.paint(); }

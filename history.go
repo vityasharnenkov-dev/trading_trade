@@ -35,6 +35,7 @@ type Symbol struct {
 }
 
 var symbols = map[string]Symbol{}
+var order []string // у такій черзі й качаємо
 
 func init() {
 	for _, s := range []Symbol{
@@ -48,6 +49,7 @@ func init() {
 			s.Hist = s.Code
 		}
 		symbols[s.Name] = s
+		order = append(order, s.Name)
 	}
 }
 
@@ -78,9 +80,12 @@ type Store struct {
 	dir string
 	mu  sync.Mutex
 	n   map[string]int64
+	old map[string]int64 // збереження місяців, старших за два останні
 }
 
-func NewStore(dir string) *Store { return &Store{dir: dir, n: map[string]int64{}} }
+func NewStore(dir string) *Store {
+	return &Store{dir: dir, n: map[string]int64{}, old: map[string]int64{}}
+}
 func (s *Store) path(sym string, m month) string {
 	return filepath.Join(s.dir, sym, fmt.Sprintf("%d-%02d.z", m.y, m.m))
 }
@@ -111,6 +116,9 @@ func (s *Store) save(sym string, m month, bars []bar) error {
 	}
 	s.mu.Lock()
 	s.n[sym]++
+	if time.Since(m.end()) > 40*24*time.Hour {
+		s.old[sym]++
+	}
 	s.mu.Unlock()
 	return nil
 }
@@ -136,12 +144,29 @@ func (s *Store) read(p string) []bar {
 }
 
 // saves: лічильник збережень інструмента; за ним сторінка дізнається про нові свічки.
-func (s *Store) saves(sym string) int64 { s.mu.Lock(); defer s.mu.Unlock(); return s.n[sym] }
+func (s *Store) saves(sym string) (all, old int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.n[sym], s.old[sym]
+}
 
 func (s *Store) files(sym string) []string {
 	f, _ := filepath.Glob(filepath.Join(s.dir, sym, "*.z"))
 	sort.Strings(f)
 	return f
+}
+
+// WriteTail: лише свічки, новіші за after (секунди), щоб відкритий графік не перечитував усе.
+func (s *Store) WriteTail(w io.Writer, sym string, after int64) {
+	from := time.Unix(after, 0).UTC().Format("2006-01")
+	for _, p := range s.files(sym) {
+		if filepath.Base(p) < from {
+			continue
+		}
+		b := s.read(p)
+		k := sort.Search(len(b), func(i int) bool { return int64(b[i].T) > after })
+		_ = binary.Write(w, binary.LittleEndian, b[k:])
+	}
 }
 func (s *Store) WriteBars(w io.Writer, sym string, years int) {
 	from := time.Now().UTC().AddDate(-years, 0, 0).Format("2006-01")
@@ -291,6 +316,71 @@ func (f *Feed) dukaBars(ctx context.Context, path string, t0 time.Time, say func
 	return out, nil
 }
 
+// marketOpen: чи торгуються валюти й індекси в годину, що починається о t (із запасом на літній час).
+func marketOpen(t time.Time) bool {
+	switch t.Weekday() {
+	case time.Saturday:
+		return false
+	case time.Sunday:
+		return t.Hour() >= 21
+	case time.Friday:
+		return t.Hour() < 22
+	}
+	return true
+}
+
+// behind: чи минула хоч одна торгова година після останньої свічки.
+func behind(last, now time.Time) bool {
+	for h := last.UTC().Truncate(time.Hour).Add(time.Hour); !h.Add(time.Hour + 5*time.Minute).After(now); h = h.Add(time.Hour) {
+		if marketOpen(h) {
+			return true
+		}
+	}
+	return false
+}
+
+// tickBars складає хвилинні свічки bid із тиків: мс від початку години, ask, bid, обсяги.
+func tickBars(raw []byte, t0 time.Time) []bar {
+	var out []bar
+	be := binary.BigEndian
+	for ; len(raw) >= 20; raw = raw[20:] {
+		t, p, v := uint32(t0.Unix())+be.Uint32(raw)/60000*60, int32(be.Uint32(raw[8:])), math.Float32frombits(be.Uint32(raw[16:]))
+		if n := len(out); n > 0 && out[n-1].T == t {
+			x := &out[n-1]
+			x.H, x.L, x.C, x.V = max(x.H, p), min(x.L, p), p, x.V+v
+		} else {
+			out = append(out, bar{t, p, p, p, p, v})
+		}
+	}
+	return out
+}
+
+// hours: день, для якого ще немає денного файлу, годинами; old — вже наявні свічки цього дня.
+func (f *Feed) hours(ctx context.Context, code string, d time.Time, old []bar, now time.Time, say func(string)) ([]bar, error) {
+	h, all := d, append([]bar(nil), old...)
+	if n := len(old); n > 0 {
+		h = time.Unix(int64(old[n-1].T), 0).UTC().Truncate(time.Hour).Add(time.Hour)
+	}
+	for ; h.Before(d.AddDate(0, 0, 1)) && !h.Add(time.Hour).After(now); h = h.Add(time.Hour) {
+		if !marketOpen(h) {
+			continue
+		}
+		b, err := f.get(ctx, fmt.Sprintf("%s%s/%d/%02d/%02d/%02dh_ticks.bi5", f.duka, code, h.Year(), int(h.Month())-1, h.Day(), h.Hour()), say)
+		if err != nil {
+			return all, err
+		}
+		if len(b) == 0 {
+			continue
+		}
+		raw, err := unlzma(b)
+		if err != nil {
+			return all, err
+		}
+		all = append(all, tickBars(raw, h)...)
+	}
+	return all, nil
+}
+
 func binanceBars(b []byte, div int) ([]bar, error) {
 	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 	if err != nil {
@@ -357,20 +447,32 @@ func (f *Feed) month(ctx context.Context, s Symbol, m month, now time.Time, old 
 	} else {
 		old = nil
 	}
-	for d := from; d.Before(m.end()) && !d.AddDate(0, 0, 1).After(now); d = d.AddDate(0, 0, 1) {
+	for d := from; d.Before(m.end()) && d.Before(now); d = d.AddDate(0, 0, 1) {
+		full := !d.AddDate(0, 0, 1).After(now)
 		var x []bar
 		var err error
-		if s.Crypto {
+		if s.Crypto && !full {
+			break
+		} else if s.Crypto {
 			var b []byte
 			b, err = f.get(ctx, fmt.Sprintf("%sdaily/klines/%s/1m/%s-1m-%s.zip", f.binance, s.Code, s.Code, d.Format("2006-01-02")), say)
 			if err == nil && b != nil {
 				x, err = binanceBars(b, s.Div)
 			}
 		} else if d.Weekday() != time.Saturday {
-			x, err = f.dukaBars(ctx, fmt.Sprintf("%s/%d/%02d/%02d/BID_candles_min_1.bi5", s.Code, d.Year(), int(d.Month())-1, d.Day()), d, say)
+			if full {
+				x, err = f.dukaBars(ctx, fmt.Sprintf("%s/%d/%02d/%02d/BID_candles_min_1.bi5", s.Code, d.Year(), int(d.Month())-1, d.Day()), d, say)
+			}
+			if err == nil && len(x) == 0 && now.Sub(d) < 72*time.Hour {
+				var had []bar
+				if d.Equal(from) {
+					had = old
+				}
+				x, err = f.hours(ctx, s.Code, d, had, now, say)
+			}
 		}
 		if err != nil {
-			return all, err
+			return append(all, x...), err
 		}
 		if len(x) < len(old) && d.Equal(from) {
 			x = old // архів ще не має повного дня
@@ -391,6 +493,7 @@ type Job struct {
 	Done  int    `json:"done"`
 	Total int    `json:"total"`
 	Note  string `json:"note"`
+	Live  bool   `json:"live"`  // звичайне поповнення свіжими свічками
 	Phase int    `json:"phase"` // 0 — великі файли за роки, 1 — дрібні докачування
 }
 type Queue struct {
@@ -399,7 +502,9 @@ type Queue struct {
 	store  *Store
 	wake   chan struct{}
 	cancel map[*Job]context.CancelFunc
-	topped map[string]time.Time // коли востаннє шукали нові дні
+	topped map[string]time.Time // коли востаннє шукали нові свічки
+	seen   map[string]uint32    // і якою тоді була остання
+	Auto   bool                 // качати все, чого ще немає, без запитань
 }
 
 // Кожне джерело качає у своїй черзі, незалежно від інших: HistData — два інструменти разом, Binance і Dukascopy — по одному.
@@ -416,7 +521,7 @@ func (j *Job) lane() string {
 }
 
 func NewQueue(s *Store) *Queue {
-	q := &Queue{store: s, wake: make(chan struct{}), cancel: map[*Job]context.CancelFunc{}, topped: map[string]time.Time{}}
+	q := &Queue{store: s, wake: make(chan struct{}), cancel: map[*Job]context.CancelFunc{}, topped: map[string]time.Time{}, seen: map[string]uint32{}}
 	if b, err := os.ReadFile(q.path()); err == nil {
 		_ = json.Unmarshal(b, &q.jobs)
 	}
@@ -437,7 +542,7 @@ func NewQueue(s *Store) *Queue {
 		}
 	}
 	go func() {
-		for time.Sleep(20 * time.Second); ; time.Sleep(10 * time.Minute) {
+		for time.Sleep(time.Second); ; time.Sleep(3 * time.Minute) {
 			q.TopUp(time.Now().UTC())
 		}
 	}()
@@ -447,18 +552,18 @@ func NewQueue(s *Store) *Queue {
 // signal будить усіх робітників; викликати під mu.
 func (q *Queue) signal() { close(q.wake); q.wake = make(chan struct{}) }
 
-// TopUp: раз на 6 годин дотягує нові дні для всього, що вже завантажено.
+// TopUp щогодини дотягує свіжі свічки, а з Auto ще й ставить у чергу інструменти, яких бракує.
 func (q *Queue) TopUp(now time.Time) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	added := false
 next:
-	for s := range symbols {
+	for _, s := range order {
 		fs := q.store.files(s)
-		if len(fs) == 0 || now.Sub(q.topped[s]) < 6*time.Hour {
+		if len(fs) == 0 && !q.Auto || now.Sub(q.topped[s]) < 15*time.Minute {
 			continue
 		}
-		years, at := (len(fs)+11)/12, -1
+		years, at := max(1, len(fs)/12), -1
 		for i, j := range q.jobs {
 			if j.Sym != s {
 				continue
@@ -468,19 +573,25 @@ next:
 			}
 			years, at = max(1, j.Years), i
 		}
-		bars := q.store.read(fs[len(fs)-1])
-		if len(bars) == 0 {
-			continue
+		j := &Job{Sym: s, Years: 10, State: "wait", Total: 121}
+		if len(fs) > 0 {
+			bars := q.store.read(fs[len(fs)-1])
+			if len(bars) == 0 {
+				continue
+			}
+			last := bars[len(bars)-1].T
+			t := time.Unix(int64(last), 0)
+			// свято або пауза в торгах: коли минулого разу нічого не з'явилось, питаємо раз на годину
+			if !behind(t, now) || q.seen[s] == last && now.Sub(q.topped[s]) < time.Hour {
+				continue
+			}
+			q.seen[s] = last
+			j = &Job{Sym: s, Years: years, State: "wait", Total: years*12 + 1, Done: years * 12, Phase: 1, Live: true}
+			if now.Sub(t) > 45*24*time.Hour {
+				j.Phase, j.Live = 0, false
+			}
 		}
 		q.topped[s] = now
-		gap := now.Sub(time.Unix(int64(bars[len(bars)-1].T), 0))
-		if gap < 24*time.Hour {
-			continue
-		}
-		j := &Job{Sym: s, Years: years, State: "wait", Total: years*12 + 1, Phase: 1}
-		if gap > 45*24*time.Hour {
-			j.Phase = 0
-		}
 		if at >= 0 {
 			q.jobs[at] = j
 		} else {
@@ -554,14 +665,14 @@ func (q *Queue) State() map[string]any {
 	for _, j := range q.jobs {
 		jobs = append(jobs, *j)
 	}
-	have, rev := map[string]int{}, map[string]int64{}
+	have, rev, old := map[string]int{}, map[string]int64{}, map[string]int64{}
 	for s := range symbols {
 		if n := len(q.store.files(s)); n > 0 {
 			have[s] = n
-			rev[s] = q.store.saves(s)
+			rev[s], old[s] = q.store.saves(s)
 		}
 	}
-	return map[string]any{"jobs": jobs, "have": have, "rev": rev}
+	return map[string]any{"jobs": jobs, "have": have, "rev": rev, "old": old}
 }
 func (q *Queue) next(lane string) (*Job, context.Context, chan struct{}) {
 	q.mu.Lock()

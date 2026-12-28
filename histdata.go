@@ -192,6 +192,9 @@ func (f *Feed) loadHist(ctx context.Context, st *Store, s Symbol, years int, now
 				continue
 			}
 			whole := m.end().Unix()-int64(b[len(b)-1].T) < 5*86400 && int64(b[0].T)-m.start().Unix() < 5*86400
+			if now.Sub(m.end()) < 90*24*time.Hour && behind(time.Unix(int64(b[len(b)-1].T), 0), m.end()) {
+				whole = false // свіжий архів часто обривається за кілька днів до кінця місяця
+			}
 			if err := st.save(s.Name, m, b); err != nil {
 				return err
 			}

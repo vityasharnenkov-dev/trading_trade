@@ -136,6 +136,10 @@ func handler(q *Queue, seen *atomic.Int64, up *Updater) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("X-Div", strconv.Itoa(s.Div))
+		if after, err := strconv.ParseInt(r.FormValue("after"), 10, 64); err == nil {
+			q.store.WriteTail(w, s.Name, after)
+			return
+		}
 		q.store.WriteBars(w, s.Name, years)
 	})
 	mux.HandleFunc("/api/fx", func(w http.ResponseWriter, r *http.Request) {
@@ -209,6 +213,9 @@ func main() {
 	var seen atomic.Int64
 	seen.Store(time.Now().Unix())
 	q := NewQueue(NewStore(filepath.Join(dir, "history")))
+	q.mu.Lock()
+	q.Auto = os.Getenv("TT_AUTO") != "0"
+	q.mu.Unlock()
 	go func() { // вікно закрите й нічого не качається — програма завершується сама
 		for range time.Tick(time.Minute) {
 			if q.Busy() {

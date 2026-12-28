@@ -165,8 +165,8 @@ func TestTopUp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put("EURUSD", 72*time.Hour)
-	put("GBPUSD", 2*time.Hour)
+	put("EURUSD", 6*24*time.Hour)
+	put("GBPUSD", time.Minute)
 	put("XAUUSD", 100*24*time.Hour)
 	q := NewQueue(st)
 	q.TopUp(now)
@@ -179,4 +179,73 @@ func TestTopUp(t *testing.T) {
 		t.Fatal(got)
 	}
 	q.Stop()
+}
+
+func TestAutoFill(t *testing.T) {
+	for _, k := range []string{"TT_DUKA", "TT_HIST"} {
+		t.Setenv(k, "http://127.0.0.1:9/")
+	}
+	q := NewQueue(NewStore(t.TempDir()))
+	q.mu.Lock()
+	q.Auto = true
+	q.mu.Unlock()
+	q.TopUp(time.Now().UTC())
+	if n := len(q.State()["jobs"].([]Job)); n != len(symbols) {
+		t.Fatal("перший запуск має сам поставити все в чергу", n)
+	}
+	q.Stop()
+	time.Sleep(50 * time.Millisecond)
+	before := len(q.State()["jobs"].([]Job))
+	q.TopUp(time.Now().UTC().Add(5 * time.Minute))
+	if n := len(q.State()["jobs"].([]Job)); n != before {
+		t.Fatal("зупинене користувачем запущено знову", before, n)
+	}
+}
+
+func TestBehind(t *testing.T) {
+	p := func(s string) time.Time { x, _ := time.Parse("2006-01-02 15:04", s); return x }
+	for _, c := range []struct {
+		last, now string
+		want      bool
+	}{
+		{"2026-12-24 14:59", "2026-12-24 15:40", false}, {"2026-12-24 14:59", "2026-12-24 16:03", false}, {"2026-12-24 14:59", "2026-12-24 16:06", true},
+		{"2026-12-18 21:59", "2026-12-20 20:00", false}, {"2026-12-18 21:59", "2026-12-20 23:10", true}, {"2026-12-18 12:00", "2026-12-19 12:00", true},
+	} {
+		if behind(p(c.last), p(c.now)) != c.want {
+			t.Error(c)
+		}
+	}
+}
+
+// Сьогоднішній день складається з годинних тиків і доповнюється лише новими годинами.
+func TestTodayFromTicks(t *testing.T) {
+	raw := func(p ...uint32) []byte {
+		var b []byte
+		for i, x := range p {
+			b = binary.BigEndian.AppendUint32(b, uint32(i)*20000)
+			b = binary.BigEndian.AppendUint32(b, x+5)
+			b = binary.BigEndian.AppendUint32(b, x)
+			b = append(b, 0, 0, 0, 0, 0x3f, 0x80, 0, 0) // обсяг bid = 1
+		}
+		return b
+	}
+	h := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	b := tickBars(raw(100, 90, 110, 105), h)
+	if len(b) != 2 || b[0] != (bar{uint32(h.Unix()), 100, 110, 90, 110, 3}) || b[1] != (bar{uint32(h.Unix()) + 60, 105, 105, 105, 105, 1}) {
+		t.Fatal(b)
+	}
+	var hits []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits = append(hits, r.URL.Path)
+		w.WriteHeader(404)
+	}))
+	defer srv.Close()
+	f := &Feed{client: srv.Client(), duka: srv.URL + "/", firstWait: time.Millisecond}
+	x, err := f.month(context.Background(), symbols["EURUSD"], month{2026, 12}, h.Add(5*time.Hour+20*time.Minute), func() []bar {
+		o := []bar{{T: uint32(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Unix())}}
+		return append(o, b...)
+	}(), say)
+	if err != nil || len(x) != 3 || len(hits) != 4 || !strings.HasSuffix(hits[0], "/2026/11/23/11h_ticks.bi5") {
+		t.Fatal(err, len(x), hits)
+	}
 }
