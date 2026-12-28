@@ -1,0 +1,28 @@
+# Раз на ніч (03:17 за Києвом узимку) накопичене в гілці next стає новою версією.
+# Нічого нового або перевірка next не пройшла — нічого не відбувається.
+name: nightly
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: |
+          git fetch -q origin next || { echo "гілки next немає"; exit 0; }
+          N=$(git rev-parse origin/next)
+          if git merge-base --is-ancestor "$N" HEAD; then echo "нового немає"; exit 0; fi
+          OK=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/next.yml/runs?head_sha=$N&status=success" -q .total_count)
+          [ "$OK" -gt 0 ] || { echo "::warning::next ще не перевірено або перевірка не пройшла"; exit 0; }
+          git merge-base --is-ancestor HEAD "$N" || { echo "::warning::next відстала від main"; exit 0; }
+          git push origin "$N:refs/heads/main"
+          gh workflow run release.yml --ref main # push від імені Actions інших перевірок не запускає

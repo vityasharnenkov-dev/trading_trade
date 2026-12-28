@@ -1,6 +1,7 @@
 # Кожен push перевіряється. Якщо у VERSION новий номер, збирається й викладається реліз.
 name: release
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths-ignore: ['docs/**', '**.md']
