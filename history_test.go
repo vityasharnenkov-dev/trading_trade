@@ -201,6 +201,31 @@ func TestAutoFill(t *testing.T) {
 	}
 }
 
+// Інструмент, у якого лише 5 років, один раз за запуск добирає решту.
+func TestDeepen(t *testing.T) {
+	t.Setenv("TT_DUKA", "http://127.0.0.1:9/")
+	t.Setenv("TT_HIST", "http://127.0.0.1:9/")
+	st := NewStore(t.TempDir())
+	now := time.Now().UTC()
+	for _, back := range []int{5, 0} {
+		x := now.AddDate(-back, 0, 0).Add(-time.Minute)
+		if err := st.save("EURUSD", month{x.Year(), int(x.Month())}, []bar{{T: uint32(x.Unix()), O: 1, H: 1, L: 1, C: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := NewQueue(st)
+	q.mu.Lock()
+	q.Auto = true
+	q.mu.Unlock()
+	q.TopUp(now)
+	for _, j := range q.State()["jobs"].([]Job) {
+		if j.Sym == "EURUSD" && (j.Years != 10 || j.Phase != 0 || j.Live) {
+			t.Fatal(j)
+		}
+	}
+	settle(q)
+}
+
 func TestBehind(t *testing.T) {
 	p := func(s string) time.Time { x, _ := time.Parse("2006-01-02 15:04", s); return x }
 	for _, c := range []struct {

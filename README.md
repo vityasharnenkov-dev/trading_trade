@@ -1,5 +1,7 @@
 # Training Trade
 
+**Сторінка програми: https://vityasharnenkov-dev.github.io/trading_trade/**
+
 Тренажер трейдингу: історія свічка за свічкою, угоди, малювання, журнал. Окрема програма для Mac і Windows.
 
 **Скачати:** [для Mac](https://github.com/vityasharnenkov-dev/trading_trade/releases/latest/download/Training-Trade-Mac.pkg) · [для Windows](https://github.com/vityasharnenkov-dev/trading_trade/releases/latest/download/Training-Trade-Setup.exe)

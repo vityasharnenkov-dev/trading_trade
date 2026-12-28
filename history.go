@@ -503,6 +503,7 @@ type Queue struct {
 	wake   chan struct{}
 	cancel map[*Job]context.CancelFunc
 	topped map[string]time.Time // коли востаннє шукали нові свічки
+	deep   map[string]bool      // чи вже добирали давні роки під час цього запуску
 	seen   map[string]uint32    // і якою тоді була остання
 	Auto   bool                 // качати все, чого ще немає, без запитань
 }
@@ -521,7 +522,7 @@ func (j *Job) lane() string {
 }
 
 func NewQueue(s *Store) *Queue {
-	q := &Queue{store: s, wake: make(chan struct{}), cancel: map[*Job]context.CancelFunc{}, topped: map[string]time.Time{}, seen: map[string]uint32{}}
+	q := &Queue{store: s, wake: make(chan struct{}), cancel: map[*Job]context.CancelFunc{}, topped: map[string]time.Time{}, seen: map[string]uint32{}, deep: map[string]bool{}}
 	if b, err := os.ReadFile(q.path()); err == nil {
 		_ = json.Unmarshal(b, &q.jobs)
 	}
@@ -560,7 +561,7 @@ func (q *Queue) TopUp(now time.Time) {
 next:
 	for _, s := range order {
 		fs := q.store.files(s)
-		if len(fs) == 0 && !q.Auto || now.Sub(q.topped[s]) < 15*time.Minute {
+		if len(fs) == 0 && !q.Auto || now.Sub(q.topped[s]) < 10*time.Minute {
 			continue
 		}
 		years, at := max(1, len(fs)/12), -1
@@ -574,15 +575,18 @@ next:
 			years, at = max(1, j.Years), i
 		}
 		j := &Job{Sym: s, Years: 10, State: "wait", Total: 121}
-		if len(fs) > 0 {
+		short := q.Auto && !q.deep[s] && len(fs) > 0 && filepath.Base(fs[0]) > now.AddDate(-10, 3, 0).Format("2006-01")
+		if short { // колись завантажили менше, ніж 10 років
+			q.deep[s] = true
+		} else if len(fs) > 0 {
 			bars := q.store.read(fs[len(fs)-1])
 			if len(bars) == 0 {
 				continue
 			}
 			last := bars[len(bars)-1].T
 			t := time.Unix(int64(last), 0)
-			// свято або пауза в торгах: коли минулого разу нічого не з'явилось, питаємо раз на годину
-			if !behind(t, now) || q.seen[s] == last && now.Sub(q.topped[s]) < time.Hour {
+			// свято або пауза в торгах: коли минулого разу нічого не з'явилось, питаємо раз на пів години
+			if !behind(t, now) || q.seen[s] == last && now.Sub(q.topped[s]) < 30*time.Minute {
 				continue
 			}
 			q.seen[s] = last
