@@ -2,7 +2,7 @@
 
 Тренажер трейдингу: історія свічка за свічкою, угоди, малювання, журнал. Окрема програма для Mac і Windows.
 
-**Скачати:** [для Mac](https://github.com/vityasharnenkov-dev/trading_trade/releases/latest/download/Training-Trade-Mac.zip) · [для Windows](https://github.com/vityasharnenkov-dev/trading_trade/releases/latest/download/Training-Trade-Windows.zip)
+**Скачати:** [для Mac](https://github.com/vityasharnenkov-dev/trading_trade/releases/latest/download/Training-Trade-Mac.zip) · [для Windows](https://github.com/vityasharnenkov-dev/trading_trade/releases/latest/download/Training-Trade-Setup.exe)
 
 На Mac: розпакуйте, перетягніть у «Програми», відкрийте. Програма без платного сертифіката, тому система попередить: «Системні параметри» → «Приватність і безпека» → «Усе одно відкрити». Далі вона оновлюється сама.
 

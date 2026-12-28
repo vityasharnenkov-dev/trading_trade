@@ -33,3 +33,47 @@ jobs:
           curl -fsS http://localhost:8799/api/ping; curl -fsS http://localhost:8799/ | grep -q "Training Trade"; curl -fsS http://localhost:8799/data/index.js; kill $!
       - if: steps.v.outputs.new == 'true'
         run: gh release create "${{ steps.v.outputs.v }}" dist/* --title "Training Trade ${{ steps.v.outputs.v }}" --notes "Training-Trade-Mac.zip — для Mac, Training-Trade-Windows.zip — для Windows. Решта файлів потрібна для автооновлення."
+
+  # Установник для Windows: збирається з готового релізу, перевіряється встановленням і видаленням, додається до релізу.
+  installer:
+    needs: build
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - id: v
+        run: |
+          v=$(cat VERSION); echo "v=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" --json assets -q '.assets[].name' | grep -qx Training-Trade-Setup.exe; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Збірка
+        if: steps.v.outputs.new == 'true'
+        run: |
+          mkdir -p dist/win; gh release download "v${{ steps.v.outputs.v }}" -p training-trade-windows.exe -p SHA256SUMS -D dist
+          (cd dist && grep ' \*\?training-trade-windows.exe$' SHA256SUMS | sha256sum -c -); cp dist/training-trade-windows.exe "dist/win/Training Trade.exe"
+          I="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"; [ -f "$I" ] || choco install innosetup -y --no-progress
+          MSYS2_ARG_CONV_EXCL='*' "$I" /Q "/DAppVer=${{ steps.v.outputs.v }}" 'packaging\setup.iss'; ls -la dist
+      - name: Встановлення, запуск, повторне встановлення, видалення
+        if: steps.v.outputs.new == 'true'
+        shell: pwsh
+        env:
+          TT_NOOPEN: 1
+          TT_PORT: 8799
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "$env:LOCALAPPDATA\Programs\Training Trade\Training Trade.exe"
+          function Setup { $p = Start-Process dist\Training-Trade-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log' -Wait -PassThru; if ($p.ExitCode) { Get-Content setup.log; throw "setup $($p.ExitCode)" } }
+          Setup
+          foreach ($f in $exe, "$([Environment]::GetFolderPath('Desktop'))\Training Trade.lnk", "$([Environment]::GetFolderPath('Programs'))\Training Trade.lnk") { if (!(Test-Path $f)) { throw "немає $f" }; "є $f" }
+          Start-Process $exe; Start-Sleep 5; (Invoke-WebRequest http://localhost:8799/api/ping).Content
+          $h = "$env:APPDATA\TrainingTrade\history\EURUSD"; New-Item -ItemType Directory -Force $h | Out-Null; Set-Content "$h\keep.txt" 1
+          Setup
+          if (Get-Process 'Training Trade' -ErrorAction SilentlyContinue) { throw 'стара програма лишилась працювати' }
+          Start-Process $exe; Start-Sleep 4; (Invoke-WebRequest http://localhost:8799/api/ping).Content
+          Start-Process "$env:LOCALAPPDATA\Programs\Training Trade\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait; Start-Sleep 4
+          if (Test-Path $exe) { throw 'програма не видалилась' }; if (!(Test-Path "$h\keep.txt")) { throw 'історія зникла' }; 'видалено, історія на місці'
+      - if: steps.v.outputs.new == 'true'
+        run: gh release upload "v${{ steps.v.outputs.v }}" dist/Training-Trade-Setup.exe
