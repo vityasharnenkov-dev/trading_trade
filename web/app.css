@@ -73,6 +73,7 @@ dialog.sett{width:min(450px,calc(100vw - 24px));padding:18px 20px;background:var
 .pop.col{padding:12px;width:290px}.pal{display:grid;grid-template-columns:repeat(10,1fr);gap:5px}.pal button,.own>button{background:var(--c)!important;height:22px;width:22px;padding:0;border-radius:7px;box-shadow:inset 0 0 0 1px #8886}.pal [aria-pressed]{outline:2px solid var(--ink);outline-offset:1px}
 .own{display:flex;align-items:center;gap:5px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}.own label{display:flex;align-items:center;gap:7px;margin-left:auto}.op{display:grid;grid-template-columns:1fr 40px;gap:0 8px;margin-top:6px;color:var(--dim);font-size:13px}.op input{grid-row:2}.op output{grid-row:2;align-self:center;color:var(--ink)}
 @media(min-width:1001px){dialog.sett{margin-right:326px}}
+a.go{display:grid;place-items:center;text-decoration:none;margin-top:10px}
 /* вибір теми */
 .themes{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}.themes button{height:104px;padding:0;position:relative;border-radius:16px;overflow:hidden;background:var(--w);color:var(--i);text-align:left}.themes button:hover{filter:brightness(1.06)}.themes button[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:2px;background:var(--w);color:var(--i)}
 .themes svg{position:absolute;inset:10px 10px auto;width:calc(100% - 20px);height:58px;border-radius:9px;box-shadow:0 3px 10px #0004}.themes span{position:absolute;left:12px;bottom:8px;font-weight:600}
