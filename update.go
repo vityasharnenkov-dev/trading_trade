@@ -109,7 +109,7 @@ type Updater struct {
 	api, raw   string
 	dl         string
 	restarting atomic.Bool
-	next       string
+	ready      string // завантажено й чекає перезапуску програми
 }
 
 func NewUpdater(dir string, ln net.Listener) *Updater {
@@ -154,7 +154,7 @@ func (u *Updater) now() *Bundle { u.mu.Lock(); defer u.mu.Unlock(); return u.cur
 func (u *Updater) State() map[string]any {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return map[string]any{"build": u.cur.Build, "app": version, "note": u.note}
+	return map[string]any{"build": u.cur.Build, "app": version, "note": u.note, "restart": u.ready, "own": windowed.Load(), "later": os.Getenv("TT_QUIET") != ""}
 }
 func (u *Updater) say(s string) { u.mu.Lock(); u.note = s; u.mu.Unlock() }
 
@@ -242,6 +242,8 @@ func (u *Updater) Check() error {
 	case err != nil:
 		log.Print("оновлення: ", err)
 		u.say("Не вдалося перевірити: " + err.Error() + ".")
+	case u.waiting():
+		u.say("Нова версія готова. Перезапустіть програму, щоб її ввімкнути.")
 	case done:
 		u.say("Встановлено нову версію.")
 	default:
@@ -249,6 +251,8 @@ func (u *Updater) Check() error {
 	}
 	return err
 }
+
+func (u *Updater) waiting() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.ready != "" }
 
 func (u *Updater) run(ctx context.Context) (bool, error) {
 	b, err := u.get(ctx, u.api+"/commits/main", "application/vnd.github.sha", 100)
@@ -315,6 +319,12 @@ func (u *Updater) engine(ctx context.Context, v string) error {
 	if !regexp.MustCompile(`^\d+(\.\d+){1,3}$`).MatchString(v) {
 		return errors.New("неправильний номер версії")
 	}
+	u.mu.Lock()
+	have := u.ready == v
+	u.mu.Unlock()
+	if have {
+		return nil
+	}
 	if engineBad(u.dir) == v {
 		return errors.New("версія " + v + " не запустилась на цьому комп’ютері")
 	}
@@ -350,7 +360,12 @@ func (u *Updater) engine(ctx context.Context, v string) error {
 	if err := os.Rename(p+".part", p); err != nil {
 		return err
 	}
-	u.next = v
+	if windowed.Load() { // своє вікно не закриваємо без дозволу: нова версія запуститься наступного разу
+		u.mu.Lock()
+		u.ready = v
+		u.mu.Unlock()
+		return nil
+	}
 	u.restarting.Store(true)
 	return u.ln.Close() // http.Serve завершиться, main викличе restart
 }

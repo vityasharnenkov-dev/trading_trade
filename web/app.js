@@ -4,7 +4,7 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
   const hosted = !!window.claude || /claude/.test(location.hostname); // на claude.ai сторінці закрито мережу
   const LIST = [['Валюти', { EURUSD: 'EUR/USD', GBPUSD: 'GBP/USD', AUDUSD: 'AUD/USD', NZDUSD: 'NZD/USD', USDCHF: 'USD/CHF' }], ['Індекси', { GER40: 'GER40', JP225: 'JP225', ES: 'ES (S&P 500)', NASDAQ: 'Nasdaq 100' }], ['Метали', { XAUUSD: 'Золото XAU/USD', XAGUSD: 'Срібло XAG/USD' }]];
   const ALL = Object.assign({}, ...LIST.map(x => x[1])), PACKS = window.PACKS || []; // PACKS: що вкладено в саму сторінку
-  const LOOK = { 'Сірий': THEMES.graphite.c, 'Темний': { bg: '#161616', up: '#1fa184', dn: '#d9d9d9', edge: '#8a8a8a', draw: '#ffffff' }, 'Світлий': { bg: '#ffffff', up: '#178a6e', dn: '#1b1b1b', edge: '#101010', draw: '#111111' } };
+  const LOOK = { 'Сірий': THEMES.onyx.c, 'Темний': { bg: '#161616', up: '#1fa184', dn: '#d9d9d9', edge: '#8a8a8a', draw: '#ffffff' }, 'Світлий': { bg: '#ffffff', up: '#178a6e', dn: '#1b1b1b', edge: '#101010', draw: '#111111' } };
   const SPEED = [.25, .5, 1, 2, 4, 8, 15, 30, 60], STEPS = [[1, '1 хв'], [2, '2 хв'], [5, '5 хв'], [15, '15 хв'], [30, '30 хв'], [60, '1 год'], [120, '2 год'], [240, '4 год'], [480, '8 год'], [1440, '1 день'], [10080, '1 тиждень']];
   const IND = [['ema1', 'EMA', 20], ['ema2', 'EMA', 50], ['ema3', 'EMA', 200], ['sma', 'SMA', 100], ['bb', 'Смуги Боллінджера', 20], ['vwap', 'VWAP за день'], ['vol', 'Обсяг'], ['rsi', 'RSI', 14], ['macd', 'MACD 12 26 9']];
   const icon = d => `<svg class="i" viewBox="0 0 20 20" aria-hidden="true">${d}</svg>`;
@@ -16,8 +16,9 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
     ['drange', 'Відстань у часі (D)', '<path d="M3.500 4v12M16.500 4v12M6 10h8M12 8l2 2-2 2"/>'], ['prange', 'Відстань у ціні (M)', '<path d="M4 3.500h12M4 16.500h12M10 14V6M8 8l2-2 2 2"/>'], ['pin', 'Підпис на ніжці (V)', '<path d="M3 3h14v8H3zM10 11v4M7 7h6"/>' + dot(10, 16.5)]];
 
   S.active ??= 'EURUSD'; TT.migrate(S);
-  S.prefs = { theme: 'graphite', glass: true, hide: false, magnet: true, grid: false, two: false, tf2: 240, zone: 'Europe/Kiev', day: 'utc', years: 10, speed: 4, step: 'tf', smooth: false, bandFill: false, labels: true, magR: 16, col: LOOK['Сірий'], ...S.prefs };
-  if (S.prefs.col.bg === '#6d6d6d' && S.prefs.col.draw === '#ffffff' && !S.v2) S.prefs.col = { ...S.prefs.col, draw: LOOK['Сірий'].draw }; S.v2 = 1; if (!S.v3) { if (Number.isFinite(S.prefs.speed) && S.prefs.speed !== 4) S.prefs.speed = Math.min(8, S.prefs.speed + 2); if (S.prefs.step === 'base') S.prefs.step = 1; S.prefs.magnet = true; } S.v3 = 1;
+  S.prefs = { theme: 'onyx', glass: true, hide: false, magnet: true, grid: false, two: false, tf2: 240, zone: 'Europe/Kiev', day: 'utc', years: 10, speed: 4, step: 'tf', smooth: false, bandFill: false, labels: true, magR: 16, col: LOOK['Сірий'], ...S.prefs };
+  if (S.prefs.col.bg === '#6d6d6d' && S.prefs.col.draw === '#ffffff' && !S.v2) S.prefs.col = { ...S.prefs.col, draw: LOOK['Сірий'].draw }; S.v2 = 1; if (!S.v3) { if (Number.isFinite(S.prefs.speed) && S.prefs.speed !== 4) S.prefs.speed = Math.min(8, S.prefs.speed + 2); if (S.prefs.step === 'base') S.prefs.step = 1; S.prefs.magnet = true; } S.v3 = 1; if (!S.v4) { if (/graphite|night/.test(S.prefs.theme)) S.prefs.theme = 'onyx'; S.v4 = 1; } // один стиль з журналом
+ 
   S.prefs.hours ??= [{ n: 'Свої години', a: 960, b: 1080, c: '#ffffff', on: false }]; if (!S.prefs.banks) { S.prefs.hours = S.prefs.hours.filter(h => !/^(Азія|Лондон|Нью-Йорк)$/.test(h.n)); S.prefs.banks = {}; } // банки мають свій розклад
   for (const [k, , , , , c] of BANKS) S.prefs.banks[k] ??= { on: k === 'lon' || k === 'ny', c }; S.prefs.news = { on: true, lv: { 3: true, 2: true, 1: false, 0: false }, cur: 'auto', pause: false, ...S.prefs.news }; S.prefs.journal = { auto: true, ...S.prefs.journal };
   S.prefs.ind = { ...S.prefs.ind }; S.prefs.len = { ...Object.fromEntries(IND.filter(x => x[2]).map(x => [x[0], x[2]])), ...S.prefs.len };
@@ -40,7 +41,7 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
   // ── кольори теми для canvas
   const colors = {};
   const lum = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
-  const contrast = h => /^#[0-9a-f]{6}$/i.test(h) && lum(h) > .179 ? '#111111' : '#ffffff', mix = (a, b, k) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('');
+  const contrast = h => /^#[0-9a-f]{6}$/i.test(h) && lum(h) > .3 ? '#111111' : '#ffffff', mix = (a, b, k) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('');
   function theme() {
     const t = Glass.theme(P.theme); document.documentElement.toggleAttribute('data-lite', !!t.lite); Glass.set(P.glass);
     const c = P.col, ink = lum(c.bg) > .25 ? '#111111' : '#ffffff', lite = ink === '#ffffff';
@@ -318,7 +319,7 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
   async function sync() {
     let p; try { p = await (await api('state')).json(); } catch { return; }
     const had = prog.have, old0 = prog.old || {}, was = prog.rev || {}, now = p.rev || p.have, grew = Object.keys(p.have).filter(k => now[k] !== was[k] || p.have[k] !== had[k]); prog = p; jobs(); if (grew.length) ui0();
-    upd = p.update || {}; if (upd.build && upd.build !== BUILD) refresh(); if ($('uSt')) $('uSt').textContent = updText();
+    upd = p.update || {}; if (upd.build && upd.build !== BUILD) refresh(); if (upd.restart && !asked) { asked = 1; toast(`Версія ${upd.restart} готова.`, 'Перезапустити', restart); } if (upd.later && !asked) { asked = 1; toast('Тепер програма має власне вікно. Закрийте цю вкладку й відкрийте її знову.'); } if ($('uSt')) $('uSt').textContent = updText();
     const act = p.jobs.filter(j => (j.state === 'run' || j.state === 'wait') && !j.live), busy = act.length > 0, sum = k => p.jobs.reduce((a, j) => a + j[k], 0);
     $('bData').hidden = !busy; $('bData').textContent = `Історія ↓ ${Math.min(99, Math.floor(sum('done') / sum('total') * 100))}%`; const k = S.active;
     if (!D && grew.length) return open(p.have[k] ? k : grew[0]); if (grew.includes(k)) stale = stale === 'full' || !p.old || !D || p.old[k] !== old0[k] ? 'full' : 'tail';
@@ -326,7 +327,8 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
     const fresh = grew.find(k => !had[k] && k !== S.active && !shown[k]); if (fresh) { shown[fresh] = 1; toast(`${ALL[fresh]}: історія вже є.`, 'Відкрити', () => open(fresh)); }
   }
   // ── оновлення з GitHub: програма сама бере нову версію, сторінка перезавантажується, коли нічого не перерве
-  const BUILD = +document.querySelector('meta[name=build]').content; let upd = {}, lastInput = 0, told = false; for (const n of ['pointerdown', 'pointermove', 'keydown', 'wheel']) addEventListener(n, () => lastInput = Date.now(), { passive: true, capture: true });
+  const BUILD = +document.querySelector('meta[name=build]').content; let upd = {}, lastInput = 0, told = false, asked = 0; for (const n of ['pointerdown', 'pointermove', 'keydown', 'wheel']) addEventListener(n, () => lastInput = Date.now(), { passive: true, capture: true });
+  const restart = async () => { await flush(); await api('restart', {}); };
   const reload = async () => { await flush(); sessionStorage.updated = 1; location.reload(); };
   function refresh() { if (!playing && !draft && !tool && !$('dlg').open && !host.busy() && !charts.some(c => c.act) && Date.now() - lastInput > 6000) return reload(); if (!told) { told = true; toast('Є нова версія.', 'Оновити зараз', reload); } }
   const updText = () => `Версія ${upd.app || ''}, збірка ${BUILD}. ${upd.note || ''}`;
@@ -344,7 +346,7 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
   $('bData').onclick = () => dataDlg();
   const APPS = { mac: ['Training-Trade-Mac.pkg', 'Для Mac', 'Відкрийте файл і пройдіть установник. macOS попередить, що розробник невідомий: зайдіть у «Системні параметри» → «Приватність і безпека» → «Усе одно відкрити».'], win: ['Training-Trade-Setup.exe', 'Для Windows', 'Запустіть файл і натисніть «Встановити». Якщо зʼявиться синє вікно Windows: «Подробнее» → «Выполнить в любом случае».'] };
   function getApp() {
-    dialog('Скачати програму', '<p>Відкривається окремим вікном Chrome, завантажує хвилинну історію всіх 11 інструментів і працює без інтернету.</p>' + Object.entries(APPS).map(([k, [, n, t]]) => `<a class="go" data-app="${k}" href="https://github.com/vityasharnenkov-dev/trading_trade/releases/latest/download/${APPS[k][0]}" target="_blank" rel="noopener">${n}</a><p>${t}</p>`).join('') + '<p>Програма без платного сертифіката розробника, тому система показує попередження під час першого запуску.</p>');
+    dialog('Скачати програму', '<p>Відкривається власним вікном, завантажує хвилинну історію всіх 11 інструментів і працює без інтернету.</p>' + Object.entries(APPS).map(([k, [, n, t]]) => `<a class="go" data-app="${k}" href="https://github.com/vityasharnenkov-dev/trading_trade/releases/latest/download/${APPS[k][0]}" target="_blank" rel="noopener">${n}</a><p>${t}</p>`).join('') + '<p>Програма без платного сертифіката розробника, тому система показує попередження під час першого запуску.</p>');
   }
   $('bApp').onclick = getApp;
   const saveBlob = (b, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
@@ -359,7 +361,7 @@ function startApp(S, host) { // host: { save(S), prog, user, home(), refresh() }
   const first = open(S.active).then(() => { if (prog) api('healthy', {}).catch(() => { }); if (prog && !Object.keys(prog.have).length) toast('Історія завантажується сама. Перший графік зʼявиться за кілька секунд.'); });
   // те, що потрібно сторінкам навколо графіка
   return {
-    S, P, ALL, LIST, first, when, tz, num, money, smoney, esc, icon, dialog, toast, save, flush, theme, paint, tick: () => D && tick(1), ui: () => D && ui(), rail, dataDlg, loadNews: () => { newsKey = ''; newsL = []; paint(); loadNews(); }, updText, bands, api, ready, parse, get upd() { return upd; }, get build() { return BUILD; }, get prog() { return prog; }, get ses() { return ses; }, get data() { return D; }, pause, exportRows: saveFile,
+    S, P, ALL, LIST, first, when, tz, num, money, smoney, esc, icon, dialog, toast, save, flush, theme, paint, tick: () => D && tick(1), ui: () => D && ui(), rail, dataDlg, loadNews: () => { newsKey = ''; newsL = []; paint(); loadNews(); }, updText, restart, bands, api, ready, parse, get upd() { return upd; }, get build() { return BUILD; }, get prog() { return prog; }, get ses() { return ses; }, get data() { return D; }, pause, exportRows: saveFile,
     async play(id, goto) { const s = S.list[id]; if (!s) return; if (!ready(s.sym)) { toast(`${ALL[s.sym] || s.sym} ще завантажується.`); return false; } want = id; await open(s.sym); if (goto && active) active.goto(goto); return true; },
     drop(id) { const s = S.list[id]; delete S.list[id]; if (ses === s) { ses = null; const n = Object.values(S.list).sort((a, b) => b.used - a.used)[0]; S.cur = n?.id; return open(n?.sym || s.sym); } save(); }, day() { P.day; cache = {}; for (const c of charts) { c.key = ''; c.right = null; } tick(1); }, moved() { if (!D || !ses) return; cur = Math.max(0, Math.min(last(), Core.lastLE(D.t, ses.t ?? D.t[cur]))); for (const c of charts) c.right = null; ui(); tick(1); }, jump: t => jump(Core.lastLE(D.t, t))
   };

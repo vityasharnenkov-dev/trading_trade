@@ -71,7 +71,7 @@ class Chart {
     if (W < 40 || H < 40) return;
     if (this.cv.width !== Math.round(W * dpr) || this.cv.height !== Math.round(H * dpr)) { this.cv.width = Math.round(W * dpr); this.cv.height = Math.round(H * dpr); }
     this.tags = []; this.btns = []; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = C.bg; g.fillRect(0, 0, W, H);
-    g.font = '500 12px "Hanken Grotesk",system-ui,sans-serif'; g.textBaseline = 'middle';
+    g.font = '500 12px ' + FONT; g.textBaseline = 'middle';
     this.W = W; this.H = H;
     const subs = ['rsi', 'macd'].filter(k => P.ind[k]), sh = subs.length ? Math.min(96, H * .2) : 0;
     this.axW = Math.max(56, g.measureText(this.fmt(this.app.data().h[this.app.cur()])).width + 18);
@@ -308,7 +308,7 @@ class Chart {
     for (let i = Math.max(0, this.ti(e.t)) + 1; i <= to; i++) { if (up ? w.l[i] <= l.p : w.h[i] >= l.p) return { p: l.p, why: 'Стоп' }; if (up ? w.h[i] >= t.p : w.l[i] <= t.p) return { p: t.p, why: 'Ціль' }; }
     return { p: w.c[Math.max(0, to)], why: 'Зараз' };
   }
-  font(s) { return (s ? `${s.ti ? 'italic ' : ''}${s.tb ? 700 : 500} ${s.ts}px` : '500 12px') + ' "Hanken Grotesk",system-ui,sans-serif'; }
+  font(s) { return (s ? `${s.ti ? 'italic ' : ''}${s.tb ? 700 : 500} ${s.ts}px` : '500 12px') + ' ' + FONT; }
   lines_(o, s) { // рядки тексту фігури, з перенесенням за словами
     if (!o.text) return []; const L = o.text.split('\n'); if (!TEXTY[o.type] || !s.wrap) return L; const g = this.g, r = []; g.font = this.font(s); const max = s.ts * 18;
     for (const l of L) { let c = ''; for (const w of l.split(' ')) { const n = c ? c + ' ' + w : w; if (c && g.measureText(n).width > max) { r.push(c); c = w; } else c = n; } r.push(c); } g.font = this.font(); return r;

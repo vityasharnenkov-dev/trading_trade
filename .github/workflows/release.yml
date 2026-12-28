@@ -24,13 +24,48 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: go vet . && go test ./...
+      - name: Інтерфейс у Chromium (Windows) і WebKit (Mac)
+        run: |
+          cd "$RUNNER_TEMP" && npm init -y >/dev/null && npm i playwright@1.56.1 >/dev/null && npx playwright install --with-deps chromium webkit >/dev/null 2>&1; cd "$GITHUB_WORKSPACE"
+          export NODE_PATH="$RUNNER_TEMP/node_modules"
+          for b in chromium webkit; do tools/ui.sh $b "$RUNNER_TEMP/ui-$b" 2>&1 | grep -v "новини\|оновлення" || { echo "::error::$b"; F="$RUNNER_TEMP/ui-$b/$b-fail.png"; [ -f "$F" ] && base64 -w0 "$F" | head -c 900000; exit 1; }; done
+          python3 -c "from PIL import Image" 2>/dev/null || pip install -q pillow; for n in chart stats journal; do python3 -c "import sys,io,base64;from PIL import Image;b=io.BytesIO();Image.open(sys.argv[1]).convert('RGB').resize((1080,645)).save(b,'JPEG',quality=60);print('SHOT '+sys.argv[2]+' '+base64.b64encode(b.getvalue()).decode())" "$RUNNER_TEMP/ui-webkit/webkit-$n.png" webkit-$n; done
       - id: v
         run: |
           v=v$(cat VERSION); echo "v=$v" >> "$GITHUB_OUTPUT"
           if gh release view "$v" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
 
-  build:
+  # Власне вікно на справжньому Windows: відкривається, показує програму, закривається разом із нею.
+  windows-window:
     needs: check
+    if: needs.check.outputs.new == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - shell: bash
+        run: |
+          go install github.com/akavel/rsrc@v0.10.2; "$(go env GOPATH)/bin/rsrc" -arch amd64 -manifest packaging/app.manifest -ico packaging/icon.ico -o rsrc_windows_amd64.syso
+          mkdir win; go build -ldflags "-H windowsgui -X main.version=$(cat VERSION)" -o "win/Training Trade.exe" .
+      - shell: pwsh
+        env:
+          TT_PORT: 8798
+          TT_AUTO: 0
+        run: |
+          $ErrorActionPreference = 'Stop'; $env:TT_DATA = "$env:RUNNER_TEMP\ttw"; $exe = "$pwd\win\Training Trade.exe"
+          $p = Start-Process $exe -PassThru; Start-Sleep 15; $p.Refresh()
+          "вікно: '$($p.MainWindowTitle)' $($p.MainWindowHandle)"; Get-Content "$env:TT_DATA\log.txt" -ErrorAction SilentlyContinue
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object System.Drawing.Bitmap $s.Width, $s.Height; [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+          $m = New-Object System.IO.MemoryStream; $b.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg); "SHOT windows " + [Convert]::ToBase64String($m.ToArray())
+          if ($p.MainWindowTitle -ne 'Training Trade') { throw 'власного вікна немає' }
+          $q = Start-Process $exe -PassThru; if (!$q.WaitForExit(8000)) { throw 'другий запуск не показав наявне вікно' }
+          $null = $p.CloseMainWindow(); if (!$p.WaitForExit(8000)) { throw 'програма не закрилась разом із вікном' }; 'вікно відкрилось, показало програму й закрилось'
+
+  build:
+    needs: [check, windows-window]
     if: needs.check.outputs.new == 'true'
     runs-on: macos-15-intel
     env:
@@ -51,6 +86,15 @@ jobs:
           TT_NOOPEN=1 TT_PORT=8799 TT_DATA="$RUNNER_TEMP/data" "$RUNNER_TEMP/app/Training Trade.app/Contents/MacOS/training-trade" &
           sleep 4
           curl -fsS http://localhost:8799/api/ping; curl -fsS http://localhost:8799/ | grep -q "Training Trade"; curl -fsS http://localhost:8799/data/index.js; kill $!
+      - name: Власне вікно на Mac
+        run: |
+          mkdir -p "$RUNNER_TEMP/eng"; cp dist/training-trade-mac "$RUNNER_TEMP/eng/training-trade"
+          for x in "app:$RUNNER_TEMP/app/Training Trade.app/Contents/MacOS/training-trade" "eng:$RUNNER_TEMP/eng/training-trade"; do n=${x%%:*}; S="$RUNNER_TEMP/$n.png"
+            TT_SHOT="$S" TT_AUTO=0 TT_PORT=8797 TT_DATA="$RUNNER_TEMP/w-$n" "${x#*:}" & P=$!
+            for i in $(seq 40); do kill -0 $P 2>/dev/null || break; sleep 1; done; if kill -0 $P 2>/dev/null; then kill -9 $P; echo "::error::вікно не закрилось ($n)"; exit 1; fi
+            [ "$(stat -f %z "$S")" -gt 20000 ] || { echo "::error::порожнє вікно ($n)"; exit 1; }
+            sips -Z 1100 -s format jpeg -s formatOptions 60 "$S" --out "$S.jpg" >/dev/null; echo "SHOT mac-$n $(base64 -i "$S.jpg" | tr -d '\n')"
+          done
       - run: gh release create "${{ needs.check.outputs.v }}" dist/* --title "Training Trade ${{ needs.check.outputs.v }}" --notes "Training-Trade-Mac.zip — для Mac, Training-Trade-Windows.zip — для Windows. Решта файлів потрібна для автооновлення."
 
   # Установник для Windows: збирається з готового релізу, перевіряється встановленням і видаленням, додається до релізу.

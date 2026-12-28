@@ -1,6 +1,8 @@
 // Міст між сторінкою журналу і зашифрованим сховищем акаунта. Налаштування журналу завантажуються до запуску сторінки.
 (function () {
   const H = { 'X-Training-Trade': '1' }, B = '/journal/api/', subs = {}; let ver = 0; if (new URLSearchParams(location.search).get('t')) document.documentElement.style.colorScheme = new URLSearchParams(location.search).get('t');
+  // кольори обраної теми програми
+  const paint = () => { try { const P = parent.document.documentElement.style, R = document.documentElement.style; for (const [a, b] of [['ac', 'acc'], ['gr', 'up'], ['rd', 'dn'], ['mu', 'dim'], ['card', 'tint'], ['ln', 'line'], ['fill', 'plane'], ['soft', 'plane'], ['nav', 'tint']]) R.setProperty('--' + a, P.getPropertyValue('--' + b)); } catch { } }; paint();
   const snap = d => ({ exists: !!d, data: () => d || {} }), get = async c => { const r = await fetch(B + 'doc/' + c, { cache: 'no-store' }); if (!r.ok) throw { code: 'HTTP ' + r.status }; return r.json(); }, emit = async c => { const d = await get(c); for (const f of subs[c] || []) f(snap(d)); };
   setInterval(async () => { try { const v = (await (await fetch(B + 'version', { cache: 'no-store' })).json()).v; if (v !== ver) { ver = v; Object.keys(subs).forEach(c => emit(c).catch(() => { })); } } catch { } }, 3000);
   const db = { doc(p) { const c = String(p).split('/')[0]; return { async set(d) { const r = await fetch(B + 'doc/' + c, { method: 'PUT', headers: H, body: JSON.stringify(d) }); if (!r.ok) throw { code: 'HTTP ' + r.status }; ver = (await r.json()).v; setTimeout(() => emit(c), 0); }, onSnapshot(cb, er) { (subs[c] ??= []).push(cb); get(c).then(d => cb(snap(d)), e => er && er(e)); return () => { subs[c] = subs[c].filter(x => x !== cb); }; } }; } };

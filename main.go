@@ -96,6 +96,8 @@ func running(url string) string {
 	return v.Version
 }
 
+var calls atomic.Int64
+
 var localHost = regexp.MustCompile(`^(localhost|127\.0\.0\.1)(:\d+)?$`)
 
 func handler(q *Queue, seen *atomic.Int64, up *Updater, acc *Accounts, news *News) http.Handler {
@@ -126,6 +128,30 @@ func handler(q *Queue, seen *atomic.Int64, up *Updater, acc *Accounts, news *New
 		return m
 	}
 	mux.HandleFunc("/api/update", post(open(func(w http.ResponseWriter, r *http.Request) { up.Check(); reply(w, up.State()) })))
+	mux.HandleFunc("/api/show", post(func(w http.ResponseWriter, r *http.Request) {
+		if !windowed.Load() {
+			http.Error(w, "немає вікна", 404)
+			return
+		}
+		showWindow()
+		reply(w, true)
+	}))
+	mux.HandleFunc("/api/restart", post(func(w http.ResponseWriter, r *http.Request) {
+		reply(w, true)
+		time.AfterFunc(300*time.Millisecond, relaunch)
+	}))
+	// вкладку браузера закрито: якщо інших немає, програма завершується
+	mux.HandleFunc("/api/bye", post(func(w http.ResponseWriter, r *http.Request) {
+		if windowed.Load() || os.Getenv("TT_NOOPEN") != "" {
+			return
+		}
+		n := calls.Load()
+		time.AfterFunc(4*time.Second, func() {
+			if calls.Load() == n {
+				os.Exit(0)
+			}
+		})
+	}))
 	mux.HandleFunc("/api/healthy", post(func(w http.ResponseWriter, r *http.Request) { up.Healthy(); reply(w, true) }))
 	acc.routes(mux, post)
 	mux.HandleFunc("/api/news", open(func(w http.ResponseWriter, r *http.Request) {
@@ -192,6 +218,7 @@ func handler(q *Queue, seen *atomic.Int64, up *Updater, acc *Accounts, news *New
 			return
 		}
 		seen.Store(time.Now().Unix())
+		calls.Add(1)
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -200,6 +227,10 @@ func handler(q *Queue, seen *atomic.Int64, up *Updater, acc *Accounts, news *New
 }
 
 func main() {
+	if os.Getenv("TT_WAIT") != "" {
+		time.Sleep(1500 * time.Millisecond)
+		_ = os.Unsetenv("TT_WAIT")
+	}
 	dir := dataDir()
 	runNewest(dir)
 	port := os.Getenv("TT_PORT")
@@ -220,9 +251,12 @@ func main() {
 			ln, err = net.Listen("tcp", "127.0.0.1:"+port)
 		}
 	}
+	icon, _ := webFS.ReadFile("web/icon.png")
 	if err != nil {
-		if alive(url) { // уже запущено — просто відкриваємо вікно
-			openWindow(url)
+		if alive(url) { // уже запущено: показуємо те вікно, що є, або відкриваємо нове
+			if !askShow(url) && os.Getenv("TT_NOOPEN") == "" && !runWindow(url, dir, icon) {
+				openWindow(url)
+			}
 			return
 		}
 		log.Fatal("порт зайнятий іншою програмою: ", err)
@@ -237,20 +271,60 @@ func main() {
 		for range time.Tick(time.Minute) {
 			if q.Busy() {
 				seen.Store(time.Now().Unix())
-			} else if time.Now().Unix()-seen.Load() > 1200 {
+			} else if !windowed.Load() && time.Now().Unix()-seen.Load() > 180 {
 				os.Exit(0)
 			}
 		}
 	}()
 	fmt.Println("Training Trade:", url)
-	go openWindow(url)
 	up := NewUpdater(dir, ln)
 	go up.Loop()
 	acc, news := NewAccounts(dir), NewNews(dir)
 	go news.Loop()
-	err = http.Serve(ln, handler(q, &seen, up, acc, news))
+	windowed.Store(os.Getenv("TT_NOOPEN") == "" && os.Getenv("TT_QUIET") == "")
+	served := make(chan error, 1)
+	go func() { served <- http.Serve(ln, handler(q, &seen, up, acc, news)) }()
+	if windowed.Load() {
+		if runWindow(url, dir, icon) { // вікно закрито — програма завершується
+			os.Exit(0)
+		}
+		windowed.Store(false)
+		openWindow(url)
+	}
+	err = <-served
 	if up.restarting.Load() {
 		up.restart()
 	}
 	log.Fatal(err)
+}
+
+// windowed: програма показує власне вікно, а не сторінку в браузері.
+var windowed atomic.Bool
+
+// askShow просить уже запущену програму вивести своє вікно наперед.
+func askShow(url string) bool {
+	r, err := http.NewRequest("POST", url+"/api/show", nil)
+	if err != nil {
+		return false
+	}
+	r.Header.Set("X-Training-Trade", "1")
+	c := http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	a, err := c.Do(r)
+	if err != nil {
+		return false
+	}
+	a.Body.Close()
+	return a.StatusCode == 200
+}
+
+// relaunch запускає програму наново після виходу цієї; далі вона сама обере найновішу версію.
+func relaunch() {
+	if d := resources(); runtime.GOOS == "darwin" && strings.HasSuffix(filepath.Dir(filepath.Dir(d)), ".app") {
+		_ = exec.Command("/bin/sh", "-c", `sleep 1; exec /usr/bin/open "$0"`, filepath.Dir(filepath.Dir(d))).Start()
+	} else if p, err := os.Executable(); err == nil {
+		c := exec.Command(p)
+		c.Env = append(os.Environ(), "TT_WAIT=1")
+		_ = c.Start()
+	}
+	os.Exit(0)
 }

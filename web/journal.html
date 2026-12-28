@@ -4,8 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Журнал</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Sofia+Sans+Condensed:wght@600;800&display=swap" rel="stylesheet">
 
 <style>
 /* VOICE: діловий журнал трейдера, як графічний відділ хорошої газети: висновок і цифри першими.
@@ -153,6 +151,8 @@ th,td{border-bottom:.5px solid var(--ln)}
 :root.glass .mode{border:.5px solid var(--ln);border-left:4px solid var(--gr)}
 :root.glass .mode.w{border-left-color:#ff9f0a}:root.glass .mode.x{border-left-color:var(--rd)}
 .mode.w{border-left-color:#ff9f0a}
+/* одна тема з програмою: кольори приходять із головного вікна, тло прозоре */
+html,:root.glass body{background:transparent}:root.glass body:before{display:none}.logo,.glassbtn{display:none}.top .row{min-height:44px}.top,:root.glass .top{border-radius:0}
 </style>
 <script>(function(){var k='tt_glass',on=true;try{on=localStorage.getItem(k)!=='0'}catch(e){}
 function set(v){document.documentElement.classList.toggle('glass',v);var b=document.getElementById('glassbtn');if(b)b.setAttribute('aria-pressed',v)}
