@@ -221,6 +221,58 @@ func TestAccounts(t *testing.T) {
 	}
 }
 
+// Запам'ятований вхід: працює без пароля, зникає після виходу й зміни пароля, а копія його не містить.
+func TestRemember(t *testing.T) {
+	pub, key, _ := ed25519.GenerateKey(nil)
+	pk := base64.StdEncoding.EncodeToString(pub)
+	dir, open := machine(t, pk)
+	a := open()
+	code := sign(Licence{ID: "1", Login: "ivan", Role: "user"}, key)
+	if c, m := a.do("POST", "/api/activate", map[string]string{"Login": "ivan", "Pass": "password-1", "Code": code}); c != 200 {
+		t.Fatal(c, m)
+	}
+	if c, _ := open().do("POST", "/api/resume", nil); c != 403 {
+		t.Fatal("вхід без дозволу запам'ятати", c)
+	}
+	on := func() {
+		if c, m := a.do("POST", "/api/remember", map[string]bool{"On": true}); c != 200 {
+			t.Fatal(c, m)
+		}
+	}
+	on()
+	a.do("PUT", "/api/doc/app", map[string]int{"x": 7})
+	b := open()
+	if c, m := b.do("POST", "/api/resume", nil); c != 200 || m["user"].(map[string]any)["login"] != "ivan" {
+		t.Fatal(c, m)
+	}
+	if _, m := b.do("GET", "/api/doc/app", nil); m["x"] != 7.0 {
+		t.Fatal("дані", m)
+	}
+	raw, _ := http.NewRequest("POST", b.u+"/api/resume", nil) // чужий сайт не має нашого заголовка
+	if c, _ := open().send(raw); c != 403 {
+		t.Fatal("вхід без заголовка", c)
+	}
+	r, _ := http.NewRequest("GET", b.u+"/api/backup", nil)
+	res, _ := b.c.Do(r)
+	zip, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if bytes.Contains(zip, []byte("remember")) || bytes.Contains(zip, []byte("login-")) {
+		t.Fatal("ключ входу потрапив у копію")
+	}
+	b.do("POST", "/api/password", map[string]string{"Pass": "password-1", "New": "password-2"})
+	if c, _ := open().do("POST", "/api/resume", nil); c != 403 {
+		t.Fatal("після зміни пароля вхід лишився", c)
+	}
+	on()
+	a.do("POST", "/api/logout", nil)
+	if c, _ := open().do("POST", "/api/resume", nil); c != 403 {
+		t.Fatal("після виходу вхід лишився", c)
+	}
+	if fs, _ := filepath.Glob(filepath.Join(dir, "accounts", "login-*")); len(fs) != 0 {
+		t.Fatal("секрет не стерто", fs)
+	}
+}
+
 func TestExpired(t *testing.T) {
 	pub, key, _ := ed25519.GenerateKey(nil)
 	t.Setenv("TT_ADMIN_PUBLIC", base64.StdEncoding.EncodeToString(pub))

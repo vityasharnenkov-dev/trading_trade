@@ -349,8 +349,12 @@ class Chart {
     const z = m && ((this.app.tool && this.app.tool !== 'cut' && this.app.tool !== 'brush') || /place|path/.test(this.act?.k) || (this.act?.k === 'draw' && this.act.h.h != null)) && !this.app.shift ? this.magnet(m.x, m.y) : null; if (z) { g.strokeStyle = C.acc; g.lineWidth = 2; g.beginPath(); g.arc(z.x, z.y, 6, 0, 7); g.stroke(); g.lineWidth = 1; }
     const i = m ? Math.round(this.ix(m.x)) : this.ti(ht), x = Math.round(this.x(i)) + .5; if (x < 0 || x > this.pw) return;
     if (this.app.tool === 'cut' && m) { g.fillStyle = C.plane; g.globalAlpha = .7; g.fillRect(x + this.bw / 2, 0, this.pw - x - this.bw / 2, this.ph); g.globalAlpha = 1; g.fillStyle = C.mark; g.fillRect(x + this.bw / 2, 0, 3, this.ph); }
-    g.strokeStyle = C.dim; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, this.H - 26); if (m && m.y < this.ph) { g.moveTo(0, Math.round(m.y) + .5); g.lineTo(this.pw, Math.round(m.y) + .5); } g.stroke(); g.setLineDash([]);
-    if (m && m.y < this.ph) this.label(m.y, this.fmt(this.py(m.y)), C.ink, C.bg);
+    // перехрестя: маленький плюс, повні лінії або нічого; на сусідньому графіку плюса немає де ставити, там лінія
+    const S = this.app.prefs.cross, on = m && m.y < this.ph, y = m ? Math.round(m.y) + .5 : 0; g.strokeStyle = S.auto ? C.dim : S.c; g.lineWidth = S.w; if (S.dash) g.setLineDash([3, 3]); g.beginPath();
+    if (S.k === 'line' || !m && S.k !== 'off') { g.moveTo(x, 0); g.lineTo(x, this.H - 26); if (on) { g.moveTo(0, y); g.lineTo(this.pw, y); } }
+    else if (S.k === 'plus' && on) { const X = Math.round(m.x) + .5; g.moveTo(X - S.size, y); g.lineTo(X + S.size, y); g.moveTo(X, y - S.size); g.lineTo(X, y + S.size); }
+    g.stroke(); g.setLineDash([]); g.lineWidth = 1; if (!S.tags) return;
+    if (on) this.label(m.y, this.fmt(this.py(m.y)), C.ink, C.bg);
     const s = this.app.when(this.it(i), this.tf < 1440), tw = g.measureText(s).width + 14, tx = Math.max(tw / 2, Math.min(this.pw - tw / 2, x)); g.fillStyle = C.ink; this.rr(tx - tw / 2, this.H - 23, tw, 20, 5); g.fill(); g.fillStyle = C.bg; g.textAlign = 'center'; g.fillText(s, tx, this.H - 12.5);
   }
   legend() {

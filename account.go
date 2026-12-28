@@ -520,6 +520,11 @@ func (a *Accounts) enter(w http.ResponseWriter, r *http.Request, s *session, rec
 	}
 	a.in[t] = s
 	a.mu.Unlock()
+	if r.Header.Get("X-Remember") == "1" {
+		if err := a.remember(s); err != nil {
+			log.Print(err)
+		}
+	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: t, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	answer(w, map[string]any{"user": s.info(), "recovery": rec})
 }
@@ -547,9 +552,11 @@ type issued struct {
 func (a *Accounts) routes(mux *http.ServeMux, post func(http.HandlerFunc) http.HandlerFunc) {
 	type cred struct{ Login, Pass, Code, New string }
 	mux.HandleFunc("/api/me", func(w http.ResponseWriter, r *http.Request) {
-		v := map[string]any{"user": nil, "accounts": []string{}, "requests": []any{}}
+		v := map[string]any{"remember": a.rememberFile().ID != "", "can": true, "user": nil, "accounts": []string{}, "requests": []any{}}
 		if s := a.who(r); s != nil {
-			v["user"] = s.info()
+			u := s.info()
+			u["remembered"] = a.isRemembered(s.acc.ID)
+			v["user"] = u
 		}
 		var L []string
 		for _, f := range a.list() {
@@ -577,7 +584,33 @@ func (a *Accounts) routes(mux *http.ServeMux, post func(http.HandlerFunc) http.H
 		}
 		a.enter(w, r, s, "")
 	}))
+	mux.HandleFunc("/api/resume", post(func(w http.ResponseWriter, r *http.Request) {
+		s, err := a.resume()
+		if err != nil {
+			fail(w, 403, err)
+			return
+		}
+		a.enter(w, r, s, "")
+	}))
+	mux.HandleFunc("/api/remember", post(a.need(func(w http.ResponseWriter, r *http.Request, s *session) {
+		var c struct{ On bool }
+		if !body(w, r, &c) {
+			return
+		}
+		if c.On {
+			if err := a.remember(s); err != nil {
+				fail(w, 500, err)
+				return
+			}
+		} else {
+			a.forget(s.acc.ID)
+		}
+		answer(w, c.On)
+	})))
 	mux.HandleFunc("/api/logout", post(func(w http.ResponseWriter, r *http.Request) {
+		if s := a.who(r); s != nil {
+			a.forget(s.acc.ID)
+		}
 		if c, err := r.Cookie(cookieName); err == nil {
 			a.mu.Lock()
 			delete(a.in, c.Value)
@@ -654,6 +687,7 @@ func (a *Accounts) routes(mux *http.ServeMux, post func(http.HandlerFunc) http.H
 		if err == nil {
 			f.Pass = wrap(c.New, key)
 			err = a.store(f)
+			a.forget(f.ID)
 		}
 		if err != nil {
 			fail(w, 403, err)
@@ -691,6 +725,7 @@ func (a *Accounts) routes(mux *http.ServeMux, post func(http.HandlerFunc) http.H
 		f.Pass, f.Rec = wrap(c.New, s.key), wrap(plainCode(readable(rec)), s.key)
 		if err = a.store(f); err == nil {
 			s.acc = f
+			a.forget(f.ID)
 		}
 		s.mu.Unlock()
 		if err != nil {
@@ -991,6 +1026,7 @@ func (a *Accounts) restore(z *zip.Reader, pass string) (*session, error) {
 	if err := os.Rename(tmp, dir); err != nil {
 		return nil, err
 	}
+	a.forget(f.ID)
 	a.mu.Lock()
 	for t, s := range a.in {
 		if s.acc.ID == f.ID {

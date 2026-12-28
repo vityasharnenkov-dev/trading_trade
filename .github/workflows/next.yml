@@ -1,0 +1,36 @@
+# Перевіряє накопичені зміни до того, як вони потраплять до людей. Програму не оновлює.
+name: next
+on:
+  push:
+    branches: [next]
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet . && go test ./...
+      - run: |
+          mkdir "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && echo '{"name":"ui","private":true}' > package.json && npm i --silent playwright@1.56.1 && npx playwright install --with-deps chromium webkit > install.log 2>&1 || { tail -20 install.log; exit 1; }; cd "$GITHUB_WORKSPACE"
+          export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
+          for b in chromium webkit; do tools/ui.sh $b "$RUNNER_TEMP/ui-$b" 2>&1 | grep -v "новини\|оновлення"; [ "${PIPESTATUS[0]}" = 0 ] || exit 1; done
+  systems: # сховище ключів входу працює лише на справжній системі
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet .
+      - run: go test -v -run "Remember|Accounts|Expired" .
+      - run: go test ./...
