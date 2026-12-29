@@ -1,74 +1,159 @@
 package main
 
 import (
-	"archive/zip"
+	"bufio"
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
-// fakeClaude відповідає наперед заданими кроками й запам'ятовує запити.
-type fakeClaude struct {
-	mu    sync.Mutex
-	steps []string
-	code  int
-	got   []map[string]any
+// Сама перевірочна програма вміє прикинутися Claude Code: чат запускає її так само, як справжній.
+func TestMain(m *testing.M) {
+	switch os.Getenv("TT_FAKE") {
+	case "":
+		os.Exit(m.Run())
+	case "real":
+		os.Exit(viaReal())
+	}
+	os.Exit(fakeMain(os.Getenv("TT_FAKE")))
 }
 
-func (f *fakeClaude) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("x-should-retry", "false")
-	if auth := r.Header.Get("X-Api-Key") + r.Header.Get("Authorization"); !strings.Contains(auth, "sk-ant-good-key-1234") {
-		w.WriteHeader(401)
-		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`)
-		return
+// fakeClaude: тека, через яку перевірка каже, що відповідати, і бачить, що прийшло.
+type fakeClaude struct {
+	t   *testing.T
+	dir string
+}
+type fakeStep struct {
+	Call string          `json:"call,omitempty"`
+	In   json.RawMessage `json:"in,omitempty"`
+	Say  string          `json:"say,omitempty"`
+	Raw  json.RawMessage `json:"raw,omitempty"`
+	Die  bool            `json:"die,omitempty"`
+}
+type fakeGot struct {
+	Args, Env []string
+	Msg       json.RawMessage
+	Tools     json.RawMessage
+	Out       []string
+	Stranger  int
+}
+
+func (f *fakeClaude) put(name string, v any) {
+	j, _ := json.Marshal(v)
+	if err := os.WriteFile(filepath.Join(f.dir, name), j, 0o600); err != nil {
+		f.t.Fatal(err)
 	}
-	if r.Method == "GET" {
-		_, _ = io.WriteString(w, `{"type":"model","id":"claude-opus-5-6","display_name":"x","created_at":"2026-01-01T00:00:00Z"}`)
-		return
+}
+func (f *fakeClaude) steps(l ...fakeStep) { f.put("steps", l) }
+func (f *fakeClaude) signed(in bool, method string) {
+	f.put("status", map[string]any{"loggedIn": in, "authMethod": method, "apiProvider": "firstParty", "subscriptionType": "max"})
+}
+func (f *fakeClaude) got() (g fakeGot) {
+	b, err := os.ReadFile(filepath.Join(f.dir, "got"))
+	if err != nil {
+		f.t.Fatal(err)
 	}
+	_ = json.Unmarshal(b, &g)
+	return
+}
+
+func mcpCall(url, auth, method string, params any) (int, map[string]any) {
+	j, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	q, _ := http.NewRequest("POST", url, bytes.NewReader(j))
+	q.Header.Set("Authorization", auth)
+	r, err := (&http.Client{Transport: &http.Transport{}}).Do(q)
+	if err != nil {
+		return 0, nil
+	}
+	defer r.Body.Close()
 	m := map[string]any{}
 	_ = json.NewDecoder(r.Body).Decode(&m)
-	f.got = append(f.got, m)
-	if f.code != 0 || len(f.steps) == 0 {
-		w.WriteHeader(max(f.code, 400))
-		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"no"}}`)
-		return
-	}
-	_, _ = io.WriteString(w, f.steps[0])
-	f.steps = f.steps[1:]
-}
-func claudeSays(stop string, blocks ...string) string {
-	return `{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-6","stop_reason":"` + stop + `","stop_sequence":null,"usage":{"input_tokens":1000,"output_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[` + strings.Join(blocks, ",") + `]}`
-}
-func says(t string) string {
-	j, _ := json.Marshal(t)
-	return `{"type":"text","text":` + string(j) + `}`
-}
-func uses(id, name, in string) string {
-	return `{"type":"tool_use","id":"` + id + `","name":"` + name + `","input":` + in + `}`
+	return r.StatusCode, m
 }
 
-const thinks = `{"type":"thinking","thinking":"","signature":"c2ln"}`
+func fakeMain(dir string) int {
+	if len(os.Args) > 2 && os.Args[1] == "auth" {
+		b, _ := os.ReadFile(filepath.Join(dir, "status"))
+		fmt.Println(string(b))
+		if strings.Contains(string(b), `"loggedIn":false`) {
+			return 1
+		}
+		return 0
+	}
+	g := fakeGot{Args: os.Args[1:], Env: os.Environ()}
+	g.Msg, _ = bufio.NewReader(os.Stdin).ReadBytes('\n')
+	var conf struct {
+		MCP map[string]struct {
+			URL     string
+			Headers map[string]string
+		} `json:"mcpServers"`
+	}
+	for i, a := range os.Args {
+		if a == "--mcp-config" {
+			b, _ := os.ReadFile(os.Args[i+1])
+			_ = json.Unmarshal(b, &conf)
+		}
+	}
+	srv := conf.MCP["journal"]
+	auth := srv.Headers["Authorization"]
+	g.Stranger, _ = mcpCall(srv.URL, "Bearer x", "tools/list", nil)
+	_, l := mcpCall(srv.URL, auth, "tools/list", nil)
+	g.Tools, _ = json.Marshal(l["result"])
+	var steps []fakeStep
+	b, _ := os.ReadFile(filepath.Join(dir, "steps"))
+	_ = json.Unmarshal(b, &steps)
+	say := func(v any) { j, _ := json.Marshal(v); fmt.Println(string(j)) }
+	say(map[string]any{"type": "system", "subtype": "init"})
+	die, last := false, ""
+	for _, s := range steps {
+		switch {
+		case s.Call != "":
+			_, m := mcpCall(srv.URL, auth, "tools/call", map[string]any{"name": s.Call, "arguments": s.In})
+			j, _ := json.Marshal(m["result"])
+			g.Out = append(g.Out, string(j))
+		case s.Say != "":
+			last = s.Say
+			say(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]string{"type": "text", "text": s.Say}}}})
+		case s.Raw != nil:
+			fmt.Println(string(s.Raw))
+		}
+		die = die || s.Die
+	}
+	j, _ := json.Marshal(g)
+	_ = os.WriteFile(filepath.Join(dir, "got"), j, 0o600)
+	if die {
+		fmt.Fprintln(os.Stderr, "зламалось")
+		return 1
+	}
+	say(map[string]any{"type": "result", "is_error": false, "result": last})
+	return 0
+}
 
 func chatRig(t *testing.T) (client, *fakeClaude, *Accounts, ed25519.PrivateKey) {
 	pub, key, _ := ed25519.GenerateKey(nil)
 	t.Setenv("TT_ADMIN_PUBLIC", base64.StdEncoding.EncodeToString(pub))
-	f := &fakeClaude{}
-	cs := httptest.NewServer(f)
-	t.Cleanup(cs.Close)
-	t.Setenv("TT_CLAUDE", cs.URL)
+	me, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeClaude{t, t.TempDir()}
+	f.signed(true, "claude.ai")
+	t.Setenv("TT_CLAUDE", me)
+	t.Setenv("TT_FAKE", f.dir)
 	dir := t.TempDir()
 	acc := NewAccounts(dir)
 	var seen atomic.Int64
@@ -91,42 +176,47 @@ func journalRows(t *testing.T, c client) []any {
 }
 func chatLog(m map[string]any) []any { l, _ := m["log"].([]any); return l }
 
-func TestChatKey(t *testing.T) {
-	c, _, acc, key := chatRig(t)
-	if code, _ := c.do("POST", "/api/chat/send", map[string]any{"Text": "привіт"}); code != 502 {
-		t.Fatal("без ключа", code)
+const onePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+
+func TestChatLink(t *testing.T) {
+	c, f, acc, key := chatRig(t)
+	link := func() map[string]any {
+		_, m := c.do("GET", "/api/chat?check=1", nil)
+		l, _ := m["link"].(map[string]any)
+		return l
 	}
-	for _, k := range []string{"щось", "sk-ant-wrong-key-0000"} {
-		if code, m := c.do("POST", "/api/chat/key", map[string]string{"Key": k}); code == 200 {
-			t.Fatal(k, m)
+	if l := link(); l["state"] != "ok" || l["plan"] != "max" {
+		t.Fatal(l)
+	}
+	f.steps(fakeStep{Say: "Привіт."})
+	for _, x := range []struct {
+		in           bool
+		method, want string
+	}{{false, "none", "login"}, {true, "api_key", "paid"}, {true, "profile", "paid"}} {
+		f.signed(x.in, x.method)
+		if l := link(); l["state"] != x.want || !strings.Contains(l["cmd"].(string), "auth login --claudeai") {
+			t.Fatal(x, l)
+		}
+		if code, _ := c.do("POST", "/api/chat/send", map[string]any{"Text": "привіт"}); code != 502 {
+			t.Fatal("відповів без підписки", x, code)
 		}
 	}
-	code, m := c.do("POST", "/api/chat/key", map[string]string{"Key": " sk-ant-good-key-1234\n"})
-	if code != 200 || m["key"] != "1234" {
+	if _, err := os.Stat(filepath.Join(f.dir, "got")); err == nil {
+		t.Fatal("Claude запущено без підписки")
+	}
+	// ключі й чужі сервери з середовища до Claude Code не доходять
+	f.signed(true, "claude.ai")
+	t.Setenv("ANTHROPIC_API_KEY", "x")
+	t.Setenv("ANTHROPIC_BASE_URL", "x")
+	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+	if code, m := c.do("POST", "/api/chat/send", map[string]any{"Text": "привіт"}); code != 200 {
 		t.Fatal(code, m)
 	}
-	for _, p := range []string{"/api/doc/chatkey", "/api/doc/chat"} {
-		if code, _ := c.do("GET", p, nil); code != 404 {
-			t.Fatal(p, code)
-		}
+	if e := strings.Join(f.got().Env, "\n"); strings.Contains(e, "ANTHROPIC_") || strings.Contains(e, "BEDROCK") {
+		t.Fatal(e)
 	}
-	r, err := c.c.Get(c.u + "/api/backup")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := io.ReadAll(r.Body)
-	r.Body.Close()
-	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range z.File {
-		if strings.Contains(f.Name, "chatkey") {
-			t.Fatal("ключ потрапив у резервну копію")
-		}
-	}
-	if code, m = c.do("POST", "/api/chat/key", map[string]string{"Key": ""}); code != 200 || m["key"] != "" {
-		t.Fatal(code, m)
+	if code, _ := c.do("GET", "/api/doc/chat", nil); code != 404 {
+		t.Fatal(code)
 	}
 	// звичайний користувач чату не має
 	s, _, err := acc.create(Licence{ID: "2", Login: "ivan", Role: "user"}, sign(Licence{ID: "2", Login: "ivan", Role: "user"}, key), "test-pass-2")
@@ -145,18 +235,15 @@ func TestChatKey(t *testing.T) {
 
 func TestChatWritesJournal(t *testing.T) {
 	c, f, _, _ := chatRig(t)
-	c.do("POST", "/api/chat/key", map[string]string{"Key": "sk-ant-good-key-1234"})
-	png, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+	png, _ := base64.StdEncoding.DecodeString(onePNG)
 	_, up := c.form("/journal/api/upload", png, nil)
 	img := up["id"].(string)
-	f.steps = []string{
-		claudeSays("tool_use", thinks, uses("a", "read_journal", `{"what":"journal","s":"O"}`)),
-		claudeSays("tool_use", says("Записую."),
-			uses("b", "save_trade", `{"id":7,"s":"W","u":150,"k":1,"r":2}`), // не сходиться
-			uses("c", "save_trade", `{"d":"2026-12-29","p":"GER40","x":"S","s":"O","tm":"09:40","a":"10k","m":"рядок\nдва","shots":["`+img+`"]}`),
-			uses("d", "save_trade", `{"id":8,"r":1}`), uses("e", "save_trade", `{"d":"29.12","p":"GER40","x":"S","s":"O"}`), uses("g", "save_trade", `{"d":"2026-12-29","p":"X","x":"S","s":"O","a":"немає"}`)),
-		claudeSays("tool_use", uses("h", "save_trade", `{"id":7,"s":"W","u":150,"k":1,"r":1.5,"m":"взяв тейк"}`)),
-		claudeSays("end_turn", says("Готово."))}
+	call := func(name, in string) fakeStep { return fakeStep{Call: name, In: json.RawMessage(in)} }
+	f.steps(call("read_journal", `{"what":"journal","s":"O"}`), fakeStep{Say: "Записую."},
+		call("save_trade", `{"id":7,"s":"W","u":150,"k":1,"r":2}`), // не сходиться
+		call("save_trade", `{"d":"2026-12-29","p":"GER40","x":"S","s":"O","tm":"09:40","a":"10k","m":"рядок\nдва","shots":["`+img+`"]}`),
+		call("save_trade", `{"id":8,"r":1}`), call("save_trade", `{"d":"29.12","p":"GER40","x":"S","s":"O"}`), call("save_trade", `{"d":"2026-12-29","p":"X","x":"S","s":"O","a":"немає"}`),
+		call("save_trade", `{"id":7,"s":"W","u":150,"k":1,"r":1.5,"m":"взяв тейк"}`), fakeStep{Say: "Готово."})
 	code, m := c.do("POST", "/api/chat/send", map[string]any{"Text": "EURUSD закрив +150", "Imgs": []string{img}})
 	if code != 200 {
 		t.Fatal(code, m)
@@ -165,16 +252,22 @@ func TestChatWritesJournal(t *testing.T) {
 	if acts := bot["acts"].([]any); len(acts) != 2 || bot["text"] != "Записую.\n\nГотово." {
 		t.Fatal(bot)
 	}
-	j, _ := json.Marshal(f.got[2]["messages"])
-	if n := strings.Count(string(j), `"is_error":true`); n != 4 {
-		t.Fatal("помилок інструментів", n, string(j))
+	g := f.got()
+	out := strings.Join(g.Out, "\n")
+	if n := strings.Count(out, `"isError":true`); n != 4 || !strings.Contains(out, "має бути r = 1.5") {
+		t.Fatal(n, out)
 	}
-	if !strings.Contains(string(j), "має бути r = 1.5") {
-		t.Fatal("немає підказки про r")
+	if g.Stranger != 403 {
+		t.Fatal("журнал відкрито без пароля", g.Stranger)
 	}
-	first, _ := json.Marshal(f.got[0]["messages"])
-	if !strings.Contains(string(first), base64.StdEncoding.EncodeToString(png)) {
-		t.Fatal("скрін не дійшов")
+	if n := strings.Count(string(g.Tools), `"inputSchema"`); n != 6 {
+		t.Fatal(n, string(g.Tools))
+	}
+	if t1 := string(g.Msg); !strings.Contains(t1, onePNG) || !strings.Contains(t1, "EURUSD закрив +150") || !strings.Contains(t1, "10000") {
+		t.Fatal(t1)
+	}
+	if l, _ := filepath.Glob(filepath.Join(f.dir, "..", "*", "claude", "journal-*")); len(l) != 0 {
+		t.Fatal("лишився файл із паролем", l)
 	}
 	rows := journalRows(t, c)
 	if len(rows) != 3 {
@@ -185,8 +278,7 @@ func TestChatWritesJournal(t *testing.T) {
 		t.Fatal(a, b)
 	}
 
-	// розмова лише доповнюється: попередні повідомлення йдуть слово в слово, з підписаним блоком
-	f.steps = []string{claudeSays("end_turn", says("Так."))}
+	// скасування, і наступного разу бот знає, що було
 	if code, m = c.do("POST", "/api/chat/undo", map[string]any{"T": bot["t"], "Act": 0}); code != 200 {
 		t.Fatal(code, m)
 	}
@@ -196,19 +288,10 @@ func TestChatWritesJournal(t *testing.T) {
 	if code, _ = c.do("POST", "/api/chat/undo", map[string]any{"T": bot["t"], "Act": 0}); code == 200 {
 		t.Fatal("скасовано двічі")
 	}
+	f.steps(fakeStep{Say: "Так."})
 	c.do("POST", "/api/chat/send", map[string]any{"Text": "ок"})
-	was, now := f.got[3]["messages"].([]any), f.got[4]["messages"].([]any)
-	for i := range was {
-		if !sameJSON(was[i], now[i]) {
-			t.Fatal("змінилось повідомлення", i)
-		}
-	}
-	if !sameJSON(f.got[0]["tools"], f.got[4]["tools"]) || !sameJSON(f.got[0]["system"], f.got[4]["system"]) {
-		t.Fatal("змінились правила розмови")
-	}
-	j, _ = json.Marshal(now)
-	if !strings.Contains(string(j), `"signature":"c2ln"`) || !strings.Contains(string(j), "Користувач скасував запис") {
-		t.Fatal(string(j))
+	if t1 := string(f.got().Msg); !strings.Contains(t1, "потім скасовано") || !strings.Contains(t1, "EURUSD закрив +150") || !strings.Contains(t1, onePNG) {
+		t.Fatal(t1)
 	}
 
 	// змінений руками запис скасувати не можна
@@ -218,32 +301,125 @@ func TestChatWritesJournal(t *testing.T) {
 	if code, _ = c.do("POST", "/api/chat/undo", map[string]any{"T": bot["t"], "Act": 1}); code != 409 {
 		t.Fatal(code)
 	}
+}
 
-	// помилка нічого не псує, а після відмови розмова починається з переказу
-	f.code = 400
-	if code, _ = c.do("POST", "/api/chat/send", map[string]any{"Text": "зламається"}); code != 502 {
-		t.Fatal(code)
+// Помилки пояснено словами, розмову вони не псують, а зроблене до обриву видно.
+func TestChatErrors(t *testing.T) {
+	c, f, _, _ := chatRig(t)
+	raw := func(s string) fakeStep { return fakeStep{Raw: json.RawMessage(s)} }
+	for want, l := range map[string][]fakeStep{
+		"вхід у Claude закінчився":                             {raw(`{"type":"assistant","error":"authentication_failed","message":{"content":[{"type":"text","text":"Login expired"}]}}`), raw(`{"type":"result","is_error":true,"result":"Login expired"}`)},
+		"ліміт вашої підписки Claude вичерпано, він оновиться": {raw(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1798600000}}`), raw(`{"type":"assistant","error":"rate_limit","message":{"content":[]}}`), raw(`{"type":"result","is_error":true,"result":"limit"}`)},
+		"ліміт вашої підписки":                                 {raw(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","isUsingOverage":true}}`), {Say: "за гроші"}},
+		"Claude Code зупинився":                                {{Die: true}},
+	} {
+		f.steps(l...)
+		code, m := c.do("POST", "/api/chat/send", map[string]any{"Text": "привіт"})
+		if j, _ := json.Marshal(m); code != 502 || !strings.Contains(string(j), want) {
+			t.Fatal(want, code, m)
+		}
 	}
-	f.code, f.steps = 0, []string{claudeSays("end_turn", says("Знову тут."))}
-	code, m = c.do("POST", "/api/chat/send", map[string]any{"Text": "а тепер?"})
-	last := f.got[len(f.got)-1]["messages"].([]any)
-	j, _ = json.Marshal(last)
-	if code != 200 || len(chatLog(m)) != 6 || len(last) != 1 || !strings.Contains(string(j), "взяв тейк") && !strings.Contains(string(j), "Угода #7") || strings.Contains(string(j), "зламається") {
-		t.Fatal(code, len(chatLog(m)), string(j))
+	if _, m := c.do("GET", "/api/chat", nil); len(chatLog(m)) != 0 {
+		t.Fatal(m)
+	}
+	f.steps(fakeStep{Call: "save_note", In: json.RawMessage(`{"n":"Перша"}`)}, fakeStep{Die: true})
+	code, m := c.do("POST", "/api/chat/send", map[string]any{"Text": "дві нотатки"})
+	if code != 200 || !strings.Contains(chatLog(m)[1].(map[string]any)["text"].(string), "обірвалась") || len(chatLog(m)[1].(map[string]any)["acts"].([]any)) != 1 {
+		t.Fatal(code, m)
 	}
 }
 
-// Обрив посеред роботи: зроблене видно, недороблене не виконується.
-func TestChatInterrupted(t *testing.T) {
-	c, f, _, _ := chatRig(t)
-	c.do("POST", "/api/chat/key", map[string]string{"Key": "sk-ant-good-key-1234"})
-	f.steps = []string{claudeSays("tool_use", uses("a", "save_note", `{"n":"Перша"}`)), claudeSays("max_tokens", uses("b", "save_note", `{"n":"Друга"}`))}
-	code, m := c.do("POST", "/api/chat/send", map[string]any{"Text": "дві нотатки"})
-	if code != 200 || !strings.Contains(chatLog(m)[1].(map[string]any)["text"].(string), "обірвалась") {
+// viaReal запускає справжній Claude Code, але в порожній домашній теці й проти несправжнього сервера: підписки в перевірці немає.
+func viaReal() int {
+	if len(os.Args) > 2 && os.Args[1] == "auth" {
+		fmt.Println(`{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}`)
+		return 0
+	}
+	x := exec.Command(os.Getenv("TT_REAL"), os.Args[1:]...)
+	x.Env = append(os.Environ(), "ANTHROPIC_BASE_URL="+os.Getenv("TT_API"), "ANTHROPIC_API_KEY=sk-ant-fake", "CLAUDE_CONFIG_DIR="+os.Getenv("TT_HOME"), "HOME="+os.Getenv("TT_HOME"), "USERPROFILE="+os.Getenv("TT_HOME"), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+	x.Stdin, x.Stdout, x.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := x.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// TestRealClaude: чи порозумівся чат зі справжньою програмою Claude Code. Шлях до неї — TT_REAL.
+func TestRealClaude(t *testing.T) {
+	if os.Getenv("TT_REAL") == "" {
+		t.Skip()
+	}
+	var asked atomic.Int64
+	var bodies [2]string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if r.Method != "POST" || r.URL.Path != "/v1/messages" {
+			http.Error(w, "{}", 404)
+			return
+		}
+		n := asked.Add(1)
+		if n <= 2 {
+			bodies[n-1] = string(b)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		ev := func(kind, rest string) {
+			fmt.Fprintf(w, "event: %s\ndata: {\"type\":%q%s}\n\n", kind, kind, rest)
+		}
+		ev("message_start", `,"message":{"id":"m","type":"message","role":"assistant","model":"claude-opus-5-6","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}`)
+		stop := "end_turn"
+		if n == 1 {
+			stop = "tool_use"
+			ev("content_block_start", `,"index":0,"content_block":{"type":"tool_use","id":"t1","name":"mcp__journal__save_trade","input":{}}`)
+			in, _ := json.Marshal(`{"d":"2026-12-29","p":"GER40","x":"S","s":"O","m":"потаємне"}`)
+			ev("content_block_delta", `,"index":0,"delta":{"type":"input_json_delta","partial_json":`+string(in)+`}`)
+		} else {
+			ev("content_block_start", `,"index":0,"content_block":{"type":"text","text":""}`)
+			ev("content_block_delta", `,"index":0,"delta":{"type":"text_delta","text":"Записав потаємне."}`)
+		}
+		ev("content_block_stop", `,"index":0`)
+		ev("message_delta", `,"delta":{"stop_reason":"`+stop+`","stop_sequence":null},"usage":{"output_tokens":5}`)
+		ev("message_stop", "")
+	}))
+	defer api.Close()
+	c, _, _, _ := chatRig(t)
+	home := t.TempDir()
+	t.Setenv("TT_FAKE", "real")
+	t.Setenv("TT_API", api.URL)
+	t.Setenv("TT_HOME", home)
+	png, _ := base64.StdEncoding.DecodeString(onePNG)
+	_, up := c.form("/journal/api/upload", png, nil)
+	code, m := c.do("POST", "/api/chat/send", map[string]any{"Text": "потаємне", "Imgs": []any{up["id"]}})
+	if code != 200 || len(chatLog(m)) != 2 {
 		t.Fatal(code, m)
 	}
-	_, d := c.do("GET", "/journal/api/doc/notes", nil)
-	if len(d["rows"].([]any)) != 1 {
-		t.Fatal(d)
+	bot := chatLog(m)[1].(map[string]any)
+	if bot["text"] != "Записав потаємне." || len(bot["acts"].([]any)) != 1 || len(journalRows(t, c)) != 3 {
+		t.Fatal(bot, bodies)
+	}
+	if !strings.Contains(bodies[0], `"image"`) || !strings.Contains(bodies[0], "Ти ведеш торговий журнал") || !strings.Contains(bodies[1], "Записано") {
+		t.Fatal(bodies)
+	}
+	// Claude Code не лишає журналу на диску відкритим текстом
+	_ = filepath.Walk(home, func(p string, i os.FileInfo, err error) error {
+		if err == nil && !i.IsDir() {
+			if b, _ := os.ReadFile(p); strings.Contains(string(b), "потаємне") || strings.Contains(string(b), "GER40") {
+				t.Error("розмова лишилась у ", p)
+			}
+		}
+		return nil
+	})
+}
+
+func TestClaudeEnv(t *testing.T) {
+	got := strings.Join(claudeEnv([]string{"PATH=/bin", "ANTHROPIC_API_KEY=x", "CLAUDE_CODE_USE_VERTEX=1", "CLAUDE_CONFIG_DIR=/c", "no_proxy=a.com"}), "|")
+	if !strings.HasPrefix(got, "PATH=/bin|CLAUDE_CONFIG_DIR=/c|NO_PROXY=a.com,127.0.0.1,localhost|") {
+		t.Fatal(got)
+	}
+	ctx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	t.Setenv("TT_CLAUDE", filepath.Join(t.TempDir(), "немає"))
+	if l := NewChat(NewAccounts(t.TempDir())).check(ctx); l.State != "login" {
+		t.Fatal(l)
 	}
 }

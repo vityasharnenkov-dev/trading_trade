@@ -9,8 +9,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-
-	"github.com/anthropics/anthropic-sdk-go/v2"
 )
 
 // Що бот уміє робити з журналом: читати, додавати й змінювати записи. Видаляти не вміє.
@@ -52,12 +50,16 @@ var chatCols = []chatCol{
 		{"fe", "num", "свопи й комісії за весь час, $, від’ємне число", nil}}, []string{"n", "s"}},
 }
 
-var chatTools = func() []anthropic.BetaToolUnionParam {
-	tool := func(name, desc string, props map[string]any, need []string) anthropic.BetaToolUnionParam {
-		return anthropic.BetaToolUnionParam{OfTool: &anthropic.BetaToolParam{Name: name, Description: anthropic.String(desc), InputSchema: anthropic.BetaToolInputSchemaParam{Properties: props, Required: need}}}
-	}
+var chatTools = func() []map[string]any {
 	type m = map[string]any
-	out := []anthropic.BetaToolUnionParam{tool("read_journal", "Читає журнал, найновіші записи першими. Для угод повертає ще й підсумок за всіма знайденими. Поля записів ті самі, що в інструментах save_*. cfg — правила ризику, чекліст і стратегія.", m{
+	tool := func(name, desc string, props m, need []string) m {
+		in := m{"type": "object", "properties": props}
+		if need != nil {
+			in["required"] = need
+		}
+		return m{"name": name, "description": desc, "inputSchema": in}
+	}
+	out := []m{tool("read_journal", "Читає журнал, найновіші записи першими. Для угод повертає ще й підсумок за всіма знайденими. Поля записів ті самі, що в інструментах save_*. cfg — правила ризику, чекліст і стратегія.", m{
 		"what":  m{"type": "string", "enum": []string{"journal", "plans", "accounts", "mistakes", "notes", "cfg"}},
 		"id":    m{"type": "integer", "description": "лише запис із цим номером"},
 		"from":  m{"type": "string", "description": "дата від, РРРР-ММ-ДД"},

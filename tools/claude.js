@@ -1,12 +1,10 @@
-// Несправжній Claude для tools/ui.sh: приймає один ключ і на повідомлення з GER40 записує угоду.
-require('http').createServer((q, r) => {
-  let b = ''; q.on('data', x => b += x).on('end', () => {
-    const say = (c, v) => { r.writeHead(c, { 'content-type': 'application/json', 'x-should-retry': 'false' }); r.end(JSON.stringify(v)); }, bad = (c, t) => say(c, { type: 'error', error: { type: t, message: t } });
-    if (!`${q.headers['x-api-key']} ${q.headers.authorization}`.includes('sk-ant-good-key-1234')) return bad(401, 'authentication_error');
-    if (q.method === 'GET') return say(200, { type: 'model', id: 'x', display_name: 'x', created_at: '2026-01-01T00:00:00Z' });
-    const m = JSON.parse(b).messages.at(-1).content, t = JSON.stringify(m), msg = (stop, content) => setTimeout(() => say(200, { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-6', stop_reason: stop, stop_sequence: null, usage: { input_tokens: 3000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, content }), 300);
-    if (m[0].type === 'tool_result') return msg('end_turn', [{ type: 'text', text: 'Записав **шорт GER40**. Бракує:\n- ціни входу\n- ціни стопу' }]);
-    if (t.includes('помилка')) return bad(400, 'invalid_request_error');
-    msg('tool_use', [{ type: 'tool_use', id: 't1', name: 'save_trade', input: { d: new Date().toISOString().slice(0, 10), p: 'GER40', x: 'S', s: 'O', k: 1, tm: '09:40', se: 'London' } }]);
-  });
-}).listen(+process.argv[2], '127.0.0.1');
+#!/usr/bin/env node
+// Несправжній Claude Code для tools/ui.sh: увійшов, коли є файл TT_SIGNED; на повідомлення з GER40 записує угоду через сервер журналу.
+const fs = require('fs'), a = process.argv.slice(2), say = v => console.log(JSON.stringify(v));
+if (a[0] === 'auth') { const on = fs.existsSync(process.env.TT_SIGNED); say({ loggedIn: on, authMethod: on ? 'claude.ai' : 'none', apiProvider: 'firstParty', subscriptionType: on ? 'max' : undefined }); process.exitCode = on ? 0 : 1; }
+else (async () => {
+  const t = JSON.parse(fs.readFileSync(0, 'utf8')).message.content.at(-1).text.split('</програма>').pop(), j = JSON.parse(fs.readFileSync(a[a.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.journal, text = x => { say({ type: 'assistant', message: { content: [{ type: 'text', text: x }] } }); say({ type: 'result', is_error: false, result: x }); };
+  await new Promise(r => setTimeout(r, 300)); if (t.includes('помилка')) { say({ type: 'assistant', error: 'overloaded', message: { content: [] } }); return say({ type: 'result', is_error: true, result: 'overloaded' }); }
+  await fetch(j.url, { method: 'POST', headers: j.headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_trade', arguments: { d: new Date().toISOString().slice(0, 10), p: 'GER40', x: 'S', s: 'O', k: 1, tm: '09:40', se: 'London' } } }) });
+  text('Записав **шорт GER40**. Бракує:\n- ціни входу\n- ціни стопу');
+})();

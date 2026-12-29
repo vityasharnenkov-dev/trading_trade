@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"syscall"
 )
 
@@ -20,3 +21,5 @@ func goos() string {
 	}
 	return "linux"
 }
+
+func hideConsole(*exec.Cmd) {}

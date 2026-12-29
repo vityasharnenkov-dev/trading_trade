@@ -847,7 +847,7 @@ func (a *Accounts) routes(mux *http.ServeMux, post func(http.HandlerFunc) http.H
 	a.backup(mux, post)
 }
 
-var private = map[string]bool{"adminkey": true, "issued": true, "chat": true, "chatkey": true}
+var private = map[string]bool{"adminkey": true, "issued": true, "chat": true}
 
 func (a *Accounts) docs(mux *http.ServeMux, post func(http.HandlerFunc) http.HandlerFunc) {
 	doc := func(prefix, empty string) http.HandlerFunc {
@@ -949,9 +949,6 @@ func (a *Accounts) backup(mux *http.ServeMux, post func(http.HandlerFunc) http.H
 		z := zip.NewWriter(&b)
 		fs, _ := filepath.Glob(filepath.Join(a.dir, s.acc.ID, "*"))
 		for _, p := range fs {
-			if filepath.Base(p) == "chatkey.enc" { // ключ Claude лишається на цьому комп'ютері
-				continue
-			}
 			if d, err := os.ReadFile(p); err == nil && !strings.HasSuffix(p, ".tmp") {
 				if f, err := z.Create(filepath.Base(p)); err == nil {
 					_, _ = f.Write(d)

@@ -34,3 +34,9 @@ jobs:
       - run: go vet .
       - run: go test -v -run "Remember|Accounts|Expired" .
       - run: go test ./...
+      - name: чат зі справжнім Claude Code
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/cc" && cd "$RUNNER_TEMP/cc" && echo '{"name":"cc","private":true}' > package.json && npm i --silent @anthropic-ai/claude-code
+          R="$RUNNER_TEMP/cc/node_modules/@anthropic-ai/claude-code/bin/claude.exe"; cd "$GITHUB_WORKSPACE"
+          TT_REAL="$(cygpath -w "$R" 2>/dev/null || echo "$R")" go test -count=1 -v -run RealClaude . | tee real.log; grep -q "PASS: TestRealClaude" real.log
