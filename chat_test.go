@@ -52,7 +52,10 @@ func (f *fakeClaude) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func claudeSays(stop string, blocks ...string) string {
 	return `{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-6","stop_reason":"` + stop + `","stop_sequence":null,"usage":{"input_tokens":1000,"output_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[` + strings.Join(blocks, ",") + `]}`
 }
-func says(t string) string { j, _ := json.Marshal(t); return `{"type":"text","text":` + string(j) + `}` }
+func says(t string) string {
+	j, _ := json.Marshal(t)
+	return `{"type":"text","text":` + string(j) + `}`
+}
 func uses(id, name, in string) string {
 	return `{"type":"tool_use","id":"` + id + `","name":"` + name + `","input":` + in + `}`
 }
