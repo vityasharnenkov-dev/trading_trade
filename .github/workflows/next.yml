@@ -2,7 +2,7 @@
 name: next
 on:
   push:
-    branches: [next]
+    branches: [next, '[0-9]+.[0-9]+'] # next або гілка з номером версії
 permissions:
   contents: read
 jobs:

@@ -1,7 +1,7 @@
 // Вхід, заявки, огляд, сесії, угоди, аналітика, журнал і налаштування. Запускає графік (app.js).
 {
   const $ = id => document.getElementById(id), LS = 'training-trade:v1', hosted = !!window.claude || /claude/.test(location.hostname), esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
-  const H = { 'X-Training-Trade': '1' }, sh = $('shell'); let me = null, app = null, page = '', dirty = 0, role = '', canKeep = false, prog = null;
+  const H = { 'X-Training-Trade': '1' }, sh = $('shell'); let me = null, app = null, page = '', dirty = 0, role = '', canKeep = false, prog = null, bot = null;
   const call = async (path, body, method) => { const form = body instanceof FormData, r = await fetch(path, body === undefined ? { cache: 'no-store' } : { method: method || 'POST', headers: $('aRm')?.checked ? { ...H, 'X-Remember': '1' } : H, body: form ? body : JSON.stringify(body) }); let v = null; try { v = await r.json(); } catch { } if (r.status === 401 && me) expired(); if (!r.ok) throw Object.assign(Error(v?.error || 'Програма не відповідає.'), { status: r.status }); return v; };
   const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 
@@ -44,7 +44,7 @@
       try { S = old ? JSON.parse(old) : {}; } catch { S = {}; } S.owner = me.id;
       if (old) { TT.migrate(S); await call('/api/doc/app', S, 'PUT'); if ((await call('/api/doc/app'))?.owner === me.id) { localStorage.removeItem(LS); localStorage.removeItem('vidmotka:v1'); } }
     }
-    try { prog = await call('/api/state'); } catch { prog = { have: {}, jobs: [] }; } boot(S); await app.first; show(sessionStorage.page ?? 'home'); syncJournal();
+    try { prog = await call('/api/state'); } catch { prog = { have: {}, jobs: [] }; } boot(S); await app.first; show(sessionStorage.page ?? 'home'); syncJournal(); if (me?.role === 'admin') { bot = await startChat({ call, toast: app.toast }); if (page) frame(); }
   }
   function boot(S) { app = startApp(S, { prog, user: me, save, home: () => show('home'), settings: t => { setTab = t; prog ? show('settings') : quickSettings(t); }, period: s => sessionForm(s), expired, busy: () => !sh.hidden && page !== '', trades() { clearTimeout(jt); jt = setTimeout(syncJournal, 1500); } }); app.owner = me?.id; }
   const quickSettings = t => { sh.hidden = false; page = 'settings'; frame(); };
@@ -53,8 +53,8 @@
   const NAV = [['home', 'Огляд'], ['sessions', 'Сесії'], ['trades', 'Угоди'], ['stats', 'Аналітика'], ['journal', 'Журнал'], ['settings', 'Налаштування']];
   function show(p) { page = p; sessionStorage.page = p; app.pause(); if (!p) { sh.hidden = true; app.ui(); app.paint(); return; } sh.hidden = false; frame(); }
   function frame() {
-    const L = prog ? NAV : NAV.filter(x => x[0] === 'settings'); sh.innerHTML = `<nav class="glass"><img src="icon.svg" alt="" width="30" height="30"><h1>Training Trade</h1>${L.map(([k, n]) => `<button data-p="${k}" ${k === page ? 'aria-current="page"' : ''}>${n}</button>`).join('')}<span class="sp"></span>${me ? `<small>${esc(me.login)}${me.role === 'admin' ? ', адміністратор' : ''}</small>` : ''}<button class="pri" data-p="">До графіка</button></nav><div id="pg" ${page === 'journal' ? 'class="full"' : ''}></div>`;
-    sh.querySelector('nav').onclick = e => { const b = e.target.closest('[data-p]'); if (b) show(b.dataset.p); }; const pg = $('pg'); if (page === 'journal') { syncJournal().then(() => { if (page === 'journal') pg.innerHTML = `<iframe src="/journal.html?t=${THEMES[app.P.theme]?.lite ? 'light' : 'dark'}" title="Журнал"></iframe>`; }); return; }
+    const L = prog ? NAV : NAV.filter(x => x[0] === 'settings'); sh.innerHTML = `<nav class="glass"><img src="icon.svg" alt="" width="30" height="30"><h1>Training Trade</h1>${L.map(([k, n]) => `<button data-p="${k}" ${k === page ? 'aria-current="page"' : ''}>${n}</button>`).join('')}<span class="sp"></span>${me ? `<small>${esc(me.login)}${me.role === 'admin' ? ', адміністратор' : ''}</small>` : ''}${bot ? '<button data-chat>Бот</button>' : ''}<button class="pri" data-p="">До графіка</button></nav><div id="pg" ${page === 'journal' ? 'class="full"' : ''}></div>`;
+    sh.querySelector('nav').onclick = e => { const b = e.target.closest('[data-p]'); if (b) show(b.dataset.p); }; const pg = $('pg'); bot?.mark(); if (page === 'journal') { syncJournal().then(() => { if (page === 'journal') pg.innerHTML = `<iframe src="/journal.html?t=${THEMES[app.P.theme]?.lite ? 'light' : 'dark'}" title="Журнал"></iframe>`; }); return; }
     pg.innerHTML = '<div class="wrap" id="wr"></div>'; ({ home, sessions, trades, stats, settings })[page]?.($('wr'));
   }
   const names = () => ({ ...app.ALL, ...app.S.sets }), all = () => TT.rows(app.S, names()), list = () => Object.values(app.S.list).sort((a, b) => b.used - a.used), M = x => app.smoney(x), pct = x => app.num(x * 100, 0) + '%', cl = x => x > 0 ? 'up' : x < 0 ? 'dn' : '';

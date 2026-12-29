@@ -402,6 +402,30 @@ func (a *Accounts) read(s *session, name string) ([]byte, error) {
 func (a *Accounts) write(s *session, name string, b []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return a.writeLocked(s, name, b)
+}
+
+// edit читає й записує документ журналу одним кроком, щоб нічиї зміни не загубились між ними.
+func (a *Accounts) edit(s *session, name string, f func(map[string]any) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := map[string]any{}
+	b, err := a.read(s, name)
+	if err == nil {
+		err = json.Unmarshal(b, &d)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := f(d); err != nil {
+		return err
+	}
+	if b, err = json.Marshal(d); err != nil {
+		return err
+	}
+	return a.writeLocked(s, name, b)
+}
+func (a *Accounts) writeLocked(s *session, name string, b []byte) error {
 	if err := writePrivate(a.docPath(s, name), seal(s.key, b, s.acc.ID+"/"+name)); err != nil {
 		return err
 	}
@@ -823,7 +847,7 @@ func (a *Accounts) routes(mux *http.ServeMux, post func(http.HandlerFunc) http.H
 	a.backup(mux, post)
 }
 
-var private = map[string]bool{"adminkey": true, "issued": true}
+var private = map[string]bool{"adminkey": true, "issued": true, "chat": true, "chatkey": true}
 
 func (a *Accounts) docs(mux *http.ServeMux, post func(http.HandlerFunc) http.HandlerFunc) {
 	doc := func(prefix, empty string) http.HandlerFunc {
@@ -925,6 +949,9 @@ func (a *Accounts) backup(mux *http.ServeMux, post func(http.HandlerFunc) http.H
 		z := zip.NewWriter(&b)
 		fs, _ := filepath.Glob(filepath.Join(a.dir, s.acc.ID, "*"))
 		for _, p := range fs {
+			if filepath.Base(p) == "chatkey.enc" { // ключ Claude лишається на цьому комп'ютері
+				continue
+			}
 			if d, err := os.ReadFile(p); err == nil && !strings.HasSuffix(p, ".tmp") {
 				if f, err := z.Create(filepath.Base(p)); err == nil {
 					_, _ = f.Write(d)

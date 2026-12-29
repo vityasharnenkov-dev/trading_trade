@@ -154,6 +154,7 @@ func handler(q *Queue, seen *atomic.Int64, up *Updater, acc *Accounts, news *New
 	}))
 	mux.HandleFunc("/api/healthy", post(func(w http.ResponseWriter, r *http.Request) { up.Healthy(); reply(w, true) }))
 	acc.routes(mux, post)
+	NewChat(acc).routes(mux, post)
 	mux.HandleFunc("/api/news", open(func(w http.ResponseWriter, r *http.Request) {
 		a, e1 := strconv.ParseInt(r.FormValue("from"), 10, 64)
 		b, e2 := strconv.ParseInt(r.FormValue("to"), 10, 64)
