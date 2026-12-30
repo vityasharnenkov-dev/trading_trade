@@ -50,10 +50,13 @@ type Chat struct {
 	acc  *Accounts
 	mu   sync.Mutex
 	busy map[string]*sync.Mutex
-	link claudeLink // що відомо про Claude Code; порожньо, доки не перевірено
+	errs map[string]string // чим скінчилося останнє повідомлення, якщо помилкою: вікно могло не дочекатися відповіді
+	link claudeLink        // що відомо про Claude Code; порожньо, доки не перевірено
 }
 
-func NewChat(a *Accounts) *Chat { return &Chat{acc: a, busy: map[string]*sync.Mutex{}} }
+func NewChat(a *Accounts) *Chat {
+	return &Chat{acc: a, busy: map[string]*sync.Mutex{}, errs: map[string]string{}}
+}
 
 func (c *Chat) turn(s *session) *sync.Mutex {
 	c.mu.Lock()
@@ -62,6 +65,15 @@ func (c *Chat) turn(s *session) *sync.Mutex {
 		c.busy[s.acc.ID] = &sync.Mutex{}
 	}
 	return c.busy[s.acc.ID]
+}
+
+func (c *Chat) failed(s *session, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.errs, s.acc.ID)
+	if err != nil {
+		c.errs[s.acc.ID] = err.Error()
+	}
 }
 
 func (c *Chat) load(s *session) (st chatState, err error) {
@@ -85,14 +97,14 @@ func (c *Chat) save(s *session, st chatState) error {
 	return c.acc.write(s, "chat", b)
 }
 
-func (c *Chat) view(st chatState, busy bool) map[string]any {
+func (c *Chat) view(s *session, st chatState, busy bool) map[string]any {
 	l := st.Log
 	if l == nil {
 		l = []chatItem{}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return map[string]any{"ok": true, "link": c.link, "busy": busy, "log": l}
+	return map[string]any{"ok": true, "link": c.link, "busy": busy, "log": l, "err": c.errs[s.acc.ID]}
 }
 
 func (c *Chat) routes(mux *http.ServeMux, post func(http.HandlerFunc) http.HandlerFunc) {
@@ -118,11 +130,6 @@ func (c *Chat) routes(mux *http.ServeMux, post func(http.HandlerFunc) http.Handl
 		}))
 	}
 	mux.HandleFunc("/api/chat", own(func(w http.ResponseWriter, r *http.Request, s *session) {
-		st, err := c.load(s)
-		if err != nil {
-			fail(w, 500, err)
-			return
-		}
 		if r.FormValue("check") != "" {
 			c.check(r.Context())
 		}
@@ -131,14 +138,19 @@ func (c *Chat) routes(mux *http.ServeMux, post func(http.HandlerFunc) http.Handl
 		if free {
 			m.Unlock()
 		}
-		answer(w, c.view(st, !free))
+		st, err := c.load(s) // після перевірки зайнятості: інакше щойно готова відповідь загубилась би
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+		answer(w, c.view(s, st, !free))
 	}))
 	mux.HandleFunc("/api/chat/clear", alone(func(w http.ResponseWriter, r *http.Request, s *session) {
 		if err := c.save(s, chatState{}); err != nil {
 			fail(w, 500, err)
 			return
 		}
-		answer(w, c.view(chatState{}, false))
+		answer(w, c.view(s, chatState{}, false))
 	}))
 	mux.HandleFunc("/api/chat/undo", alone(func(w http.ResponseWriter, r *http.Request, s *session) {
 		var in struct {
@@ -167,7 +179,7 @@ func (c *Chat) routes(mux *http.ServeMux, post func(http.HandlerFunc) http.Handl
 				fail(w, 500, err)
 				return
 			}
-			answer(w, c.view(st, false))
+			answer(w, c.view(s, st, false))
 			return
 		}
 		fail(w, 404, errors.New("цей запис уже скасовано"))
@@ -193,12 +205,14 @@ func (c *Chat) routes(mux *http.ServeMux, post func(http.HandlerFunc) http.Handl
 		// відповідь дописується, навіть якщо сторінку перезавантажили
 		ctx, stop := context.WithTimeout(context.WithoutCancel(r.Context()), 6*time.Minute)
 		defer stop()
+		c.failed(s, nil)
 		if err := c.reply(ctx, s, &st, in.Text, in.Imgs); err != nil {
 			log.Print("чат: ", err)
+			c.failed(s, err)
 			fail(w, 502, err)
 			return
 		}
-		answer(w, c.view(st, false))
+		answer(w, c.view(s, st, false))
 	}))
 }
 

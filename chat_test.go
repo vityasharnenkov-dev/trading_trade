@@ -322,8 +322,15 @@ func TestChatErrors(t *testing.T) {
 	if _, m := c.do("GET", "/api/chat", nil); len(chatLog(m)) != 0 {
 		t.Fatal(m)
 	}
+	// вікно, яке не дочекалося відповіді, дізнається про помилку пізніше; наступне вдале повідомлення її стирає
+	if _, m := c.do("GET", "/api/chat", nil); m["err"] == nil || m["err"] == "" {
+		t.Fatal("помилка загубилась", m)
+	}
 	f.steps(fakeStep{Call: "save_note", In: json.RawMessage(`{"n":"Перша"}`)}, fakeStep{Die: true})
 	code, m := c.do("POST", "/api/chat/send", map[string]any{"Text": "дві нотатки"})
+	if _, m := c.do("GET", "/api/chat", nil); m["err"] != "" {
+		t.Fatal("стара помилка лишилась", m["err"])
+	}
 	if code != 200 || !strings.Contains(chatLog(m)[1].(map[string]any)["text"].(string), "обірвалась") || len(chatLog(m)[1].(map[string]any)["acts"].([]any)) != 1 {
 		t.Fatal(code, m)
 	}

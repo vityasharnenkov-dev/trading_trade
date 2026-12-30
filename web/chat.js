@@ -2,7 +2,7 @@
 function startChat({ call, toast }) {
   const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`), I = d => `<svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="${d}"/></svg>`;
   const el = document.createElement('div'); el.id = 'chat'; el.className = 'glass'; el.hidden = true; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Чат для журналу'); document.body.append(el);
-  let st = null, shots = [], wait = null, conf = false, draft = '', look = 0; const ok = () => st.link?.state === 'ok', win = /Win/.test(navigator.userAgent);
+  let st = null, shots = [], wait = null, conf = false, draft = '', look = 0, beat = 0; const ok = () => st.link?.state === 'ok', win = /Win/.test(navigator.userAgent);
   // **жирний** і списки з дефісом, решта — звичайний текст
   const rich = t => { let ul = false, h = ''; for (const l of String(t).split('\n')) { const m = /^\s*[-•]\s+(.*)/.exec(l), x = esc(m ? m[1] : l).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>'); if (m) { h += (ul ? '' : '<ul>') + `<li>${x}</li>`; ul = true; } else { if (ul) h += '</ul>'; ul = false; h += x ? `<p>${x}</p>` : ''; } } return h + (ul ? '</ul>' : ''); };
   const pics = L => L?.length ? `<div class="cp">${L.map(i => `<img src="/_blob/${esc(i)}" alt="Скрін">`).join('')}</div>` : '';
@@ -20,15 +20,24 @@ function startChat({ call, toast }) {
     if ($('cT')) { $('cT').value = draft; if (foc) $('cT').focus(); } if (!set) $('cL').scrollTop = 1e9;
   }
   const load = async check => { st = await call('/api/chat' + (check ? '?check=1' : '')); if (!st?.ok) throw Error(); };
-  const poll = () => setTimeout(async () => { if (wait || !st.busy) return; try { await load(); draw(); changed(); } catch { } if (st.busy) poll(); }, 2000);
+  // бот ще відповідає на повідомлення, надіслане раніше: коли закінчить, показуємо відповідь і вмикаємо кнопку
+  const poll = () => { clearTimeout(beat); beat = setTimeout(async () => { if (wait || !st.busy) return; try { await load(); } catch { } if (wait) return; if (st.busy) return poll(); draw(); changed(); if (st.err) note(st.err); }, 2000); };
+  // довга відповідь: вікно на Mac може обірвати запит, а бот тим часом пише далі. Чекаємо, доки закінчить; true, якщо відповів
+  async function settle(last) {
+    for (let miss = 0; miss < 5;) { try { await load(); miss = 0; if (!st.busy) { await load(); return st.log.some(m => m.t > last); } } catch { miss++; } await new Promise(r => setTimeout(r, 2000)); }
+    st.err = 'Програма не відповідає.'; return false;
+  }
   const changed = () => document.querySelector('#pg iframe')?.contentWindow.dispatchEvent(new Event('tt-journal'));
   async function open(on = el.hidden) { el.hidden = !on; sessionStorage.chat = on ? 1 : ''; mark(); if (!on) return; try { await load(1); } catch (e) { return toast(e.message || 'Чат недоступний.'); } draw(); if (st.busy) poll(); $('cT')?.focus(); watch(); }
   // поки людина входить у терміналі, чекаємо й відкриваємо чат самі
   const watch = () => { clearTimeout(look); if (el.hidden || ok()) return; look = setTimeout(async () => { const was = st.link.state; try { await load(1); } catch { } if (el.hidden) return; if (st.link.state !== was) { if (ok()) conf = false; draw(); $('cT')?.focus(); } watch(); }, 3000); };
   const mark = () => document.querySelectorAll('[data-chat]').forEach(b => b.setAttribute('aria-pressed', !el.hidden));
   async function send() {
-    const text = $('cT').value.trim(), imgs = shots; if (!text && !imgs.length || wait || st.busy) return; $('cT').value = draft = ''; shots = []; wait = { text, imgs }; draw();
-    try { const r = await call('/api/chat/send', { Text: text, Imgs: imgs }); wait = null; st = r; changed(); draw(); } catch (e) { wait = null; const typed = $('cT')?.value; if ($('cT')) $('cT').value = draft = [text, typed].filter(Boolean).join('\n'); shots = [...imgs, ...shots]; try { await load(1); } catch { } draw(); note(e.message); watch(); }
+    const text = $('cT').value.trim(), imgs = shots; if (wait || st.busy) return; if (!text && !imgs.length) return $('cT').focus(); const last = st.log.at(-1)?.t || 0; $('cT').value = draft = ''; shots = []; wait = { text, imgs }; draw();
+    try {
+      try { const r = await call('/api/chat/send', { Text: text, Imgs: imgs }); if (!r?.ok) throw Error(); st = r; } catch (e) { if (e.status) throw e; if (!await settle(last)) throw Error(st.err || 'Повідомлення не надіслалося, спробуйте ще раз.'); }
+      wait = null; changed(); draw();
+    } catch (e) { wait = null; const typed = $('cT')?.value; if ($('cT')) $('cT').value = draft = [text, typed].filter(Boolean).join('\n'); shots = [...imgs, ...shots]; try { await load(1); } catch { } draw(); note(e.message); if (st.busy) poll(); watch(); }
   }
   const note = t => { const L = $('cL'); if (!L) return; const d = document.createElement('p'); d.className = 'err'; d.setAttribute('role', 'alert'); d.textContent = t; L.append(d); L.scrollTop = 1e9; };
   // великі знімки екрана зменшуємо, інші формати перетворюємо на PNG
