@@ -1,0 +1,10 @@
+name: probe
+on: { push: { branches: ['claude/project-thread-u6j6gc'] } }
+permissions: { contents: read }
+jobs:
+  p:
+    runs-on: macos-15
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 probe/s.py & sleep 2; swiftc probe/w.swift -o /tmp/w && /tmp/w
